@@ -2,6 +2,13 @@
 
 Guidance for Claude Code and other coding agents working in this repository.
 
+## Working in this fork
+
+This is Miguel's personal fork of claude-code, a fun project with nothing
+critical in it. Commit straight to `main` and push it to `origin` without asking.
+Always commit, in small steps, so any change can be rolled back; for the same
+reason, undo with `git revert` and don't force-push.
+
 ## Security hardening for GitHub Actions
 
 Workflow jobs in this repository that call Claude run with three protections.
