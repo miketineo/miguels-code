@@ -1,0 +1,171 @@
+/// The wasm ABI. JS owns an opaque handle and two scratch buffers; there are no imports.
+namespace client
+
+pub struct World {
+    pub p: Player
+    pub cs: Vec<Collider>
+    pub b: Bounds
+    pub remote: Vec<Sample>
+    pub clock: f64
+    pub send_t: f64
+    /// Outbound frames for JS: `tag:u8 len:u32le payload`. Tag 1 = WebSocket text, 2 = sound id.
+    pub out: std.bytes.Bytes
+    pub gfx: gfx.Gfx
+    pub scene: gfx.Scene
+}
+
+@derive(std.Json)
+pub struct StateMsg {
+    pub t: str
+    pub pos: Vec<f64>
+    pub yaw: f64
+    pub pitch: f64
+    pub st: u32
+}
+
+@derive(std.Json)
+pub struct SnapPlayer {
+    pub id: str
+    pub pos: Vec<f64>
+    pub yaw: f64
+    pub pitch: f64
+    pub hp: i64
+}
+
+@derive(std.Json)
+pub struct Snap {
+    pub t: str
+    pub time: f64
+    pub players: Vec<SnapPlayer>
+}
+
+fn emit(mut w: World, tag: u8, body: [u8]) {
+    w.out.push_byte(tag)
+    w.out.push_u32_le(body.len().to_u32())
+    w.out.push_bytes(body)
+}
+
+fn round_to(v: f64, k: f64) -> f64 { std.f64.floor(v * k + 0.5) / k }
+
+pub fn new_world(x: f64, z: f64, yaw: f64) -> World {
+    World { p: Player { x, z, yaw }, cs: egg(), b: .Ellipse { a: 13.0, b: 9.0 }, remote: [], clock: 0.0, send_t: 0.0, out: std.bytes.Bytes.new(), gfx: gfx.new_gfx(), scene: gfx.Scene {} }
+}
+
+/// One frame: look, move, then the 12 Hz state message.
+pub fn tick(mut w: World, inp: Input, dx: f64, dy: f64, dt: f64) {
+    let d = clampf(dt, 0.0, 0.05)
+    let was = w.p.grounded
+    w.clock += d
+    look(mut w.p, dx, dy, 0.0023)
+    step(mut w.p, inp, d, w.cs, w.b)
+    if was && !w.p.grounded { emit(mut w, 2, std.bytes.of_str("jump")) }
+    w.send_t -= d
+    if w.send_t <= 0.0 {
+        w.send_t += 1.0 / 12.0
+        let m = StateMsg { t: "state", pos: [round_to(w.p.x, 100.0), round_to(w.p.y, 100.0), round_to(w.p.z, 100.0)], yaw: round_to(w.p.yaw, 1000.0), pitch: round_to(w.p.pitch, 1000.0), st: w.p.st }
+        let s = std.json.encode<StateMsg>(m)
+        emit(mut w, 1, std.bytes.of_str(s))
+    }
+}
+
+pub fn receive(mut w: World, text: str) -> bool {
+    let got: Option<Snap> = try std.json.decode<Snap>(text)
+    let .Some(snap) = got else { return false }
+    for sp in snap.players {
+        if sp.pos.len() == 3 {
+            push_sample(mut w.remote, Sample { t: w.clock, x: sp.pos[0], y: sp.pos[1], z: sp.pos[2], yaw: sp.yaw, pitch: sp.pitch })
+        }
+    }
+    true
+}
+
+@export("hof_new")
+pub fn hof_new(x: f64, z: f64, yaw: f64) -> u64 { std.hot.box_new<World>(new_world(x, z, yaw)) }
+
+@export("hof_free")
+pub fn hof_free(h: u64) -> u32 { if std.hot.try_box_drop<World>(h) { 1 } else { 0 } }
+
+/// Writes `x y z yaw pitch eye stamina st dash clock` to `out`; returns the count, 0 for a bad handle.
+@export("hof_frame")
+pub fn hof_frame(h: u64, keys: u32, edges: u32, dx: f64, dy: f64, sx: f64, sy: f64, dt: f64, mut out: [f64]) -> u32 {
+    if out.len() < 10 { return 0 }
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    tick(mut w, Input { keys, edges, stick_x: sx, stick_y: sy }, dx, dy, dt)
+    out[0] = w.p.x
+    out[1] = w.p.y
+    out[2] = w.p.z
+    out[3] = w.p.yaw
+    out[4] = w.p.pitch
+    out[5] = w.p.eye
+    out[6] = w.p.stamina
+    out[7] = w.p.st.to_f64()
+    out[8] = w.p.dash.to_f64()
+    out[9] = w.clock
+    let _ = std.hot.try_box_put<World>(h, move w)
+    10
+}
+
+/// Feeds one server text frame; 1 when it was a valid snapshot.
+@export("hof_message")
+pub fn hof_message(h: u64, text: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let ok = receive(mut w, std.text.from_utf8_lossy(text))
+    let _ = std.hot.try_box_put<World>(h, move w)
+    if ok { 1 } else { 0 }
+}
+
+/// Drains queued events into `out`. Returns bytes written, or the size needed (nothing drained) if `out` is short.
+@export("hof_drain")
+pub fn hof_drain(h: u64, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.out.len()
+    if n <= out.len() {
+        let src = w.out.view_of()
+        for i in 0..n { out[i] = src[i] }
+        w.out.clear()
+    }
+    let _ = std.hot.try_box_put<World>(h, move w)
+    n.to_u32()
+}
+
+@export("hof_remote")
+pub fn hof_remote(h: u64, mut out: [f64]) -> u32 {
+    if out.len() < 4 { return 0 }
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let s = sample_at(w.remote, w.clock)
+    let _ = std.hot.try_box_put<World>(h, move w)
+    let .Some(p) = s else { return 0 }
+    out[0] = p.x
+    out[1] = p.y
+    out[2] = p.z
+    out[3] = p.yaw
+    4
+}
+
+/// Keeps every export reachable from the cdylib root.
+@export("hof_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 0x484f_4631 {
+        let f: [f64; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let b: [u8; 1] = [0]
+        let h = hof_new(0.0, 0.0, 0.0)
+        let _ = hof_frame(h, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, mut f)
+        let _ = hof_message(h, b)
+        let _ = hof_drain(h, mut b)
+        let _ = hof_remote(h, mut f)
+        let g: [f32; 1] = [0.0]
+        let g2: [f32; 32] = [0.0; 32]
+        let u: [u32; 1] = [0]
+        let _ = hof_gfx_meshes(mut g, mut u)
+        hof_gfx_atlas(mut b)
+        let _ = hof_gfx_shader(0, mut b)
+        let _ = hof_gfx_frame(h, 0.0, 1.0, mut g, mut u, mut g2)
+        let _ = hof_free(h)
+        let pcm: [f32; 1] = [0.0]
+        let _ = hof_fart(1, 1.0, 0.0, 48000.0, mut pcm)
+        let m = Menu {}
+        title_key(mut m, .Enter)
+        return m.ops.len().to_u32() + clean_code("a").len().to_u32()
+    }
+    flag
+}

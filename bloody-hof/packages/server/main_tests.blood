@@ -1,0 +1,13 @@
+namespace server
+
+test "routes compile" {
+    let b = http.RouterBuilder.new()
+    let why = try {
+        b.add(.Get, "/ws", ROUTE_WS, http.RoutePolicy { route_kind: .Upgrade })?
+        b.add(.Get, "/", ROUTE_INDEX)?
+        b.add(.Get, "/*path", ROUTE_FILE)?
+        let _ = b.compile()?
+        ""
+    } catch { e => "$e" }
+    assert why == ""
+}

@@ -1,0 +1,306 @@
+/// Arena tables: bounds, spawns, bot waypoints and colliders.
+namespace rules
+
+pub const ARENA_IDS: [str; 6] = ["egg", "crimson", "parliament", "dacha", "bunker", "villa"]
+
+pub fn arena(i: u64) -> Arena {
+    match i {
+        0 => arena_egg(),
+        1 => arena_crimson(),
+        2 => arena_parliament(),
+        3 => arena_dacha(),
+        4 => arena_bunker(),
+        _ => arena_villa(),
+    }
+}
+
+priv fn arena_egg() -> Arena {
+    Arena {
+        bounds: .Ellipse { a: 13.0, b: 9.0, height: 3.8 }
+        spawns: [
+            P2 { x: 11.6, z: 0.0 }
+            P2 { x: 8.2, z: 5.5 }
+            P2 { x: 0.0, z: 7.6 }
+            P2 { x: -8.2, z: 5.5 }
+            P2 { x: -11.6, z: 0.0 }
+            P2 { x: -8.2, z: -5.5 }
+            P2 { x: 0.0, z: -7.6 }
+            P2 { x: 8.2, z: -5.5 }
+        ]
+        waypoints: [
+            P2 { x: 0.0, z: 4.8 }
+            P2 { x: 0.0, z: -5.0 }
+            P2 { x: -5.5, z: 0.5 }
+            P2 { x: 5.5, z: 0.5 }
+            P2 { x: -5.8, z: 3.6 }
+            P2 { x: 5.8, z: 3.6 }
+            P2 { x: -4.5, z: -4.2 }
+            P2 { x: 4.5, z: -4.2 }
+            P2 { x: 0.0, z: 3.0 }
+            P2 { x: -7.8, z: 1.8 }
+            P2 { x: 7.8, z: 1.8 }
+            P2 { x: -10.0, z: 3.5 }
+            P2 { x: 10.0, z: 3.5 }
+            P2 { x: -10.0, z: -3.5 }
+            P2 { x: 10.0, z: -3.5 }
+            P2 { x: -3.0, z: 6.5 }
+            P2 { x: 3.0, z: -6.5 }
+        ]
+        colliders: [
+            .Aabb { min_x: -1.2, max_x: 1.2, min_z: -3.0, max_z: -1.8 }
+            .Aabb { min_x: -0.3, max_x: 0.3, min_z: -3.7, max_z: -3.1 }
+            .Aabb { min_x: -3.28, max_x: -2.32, min_z: 0.2, max_z: 2.6 }
+            .Aabb { min_x: 2.32, max_x: 3.28, min_z: 0.2, max_z: 2.6 }
+            .Aabb { min_x: -0.7, max_x: 0.7, min_z: 1.05, max_z: 1.75 }
+            .Aabb { min_x: -8.96, max_x: -7.04, min_z: -4.36, max_z: -2.84 }
+            .Aabb { min_x: 7.04, max_x: 8.96, min_z: -4.36, max_z: -2.84 }
+            .Aabb { min_x: -9.75, max_x: -9.05, min_z: 2.05, max_z: 2.75 }
+            .Aabb { min_x: 9.05, max_x: 9.75, min_z: 2.05, max_z: 2.75 }
+            .Circle { x: -6.8, z: 4.6, r: 0.42 }
+            .Circle { x: 6.8, z: 4.6, r: 0.42 }
+            .Circle { x: -8.4, z: -0.5, r: 0.42 }
+            .Circle { x: 8.4, z: -0.5, r: 0.42 }
+        ]
+    }
+}
+
+priv fn arena_crimson() -> Arena {
+    Arena {
+        bounds: .Rect { hx: 12.0, hz: 7.5, height: 4.4 }
+        spawns: [
+            P2 { x: 10.8, z: 0.0 }
+            P2 { x: 10.5, z: -4.8 }
+            P2 { x: 6.5, z: 6.3 }
+            P2 { x: 0.0, z: 6.4 }
+            P2 { x: -10.5, z: 4.8 }
+            P2 { x: -6.5, z: -5.7 }
+            P2 { x: 0.0, z: -6.4 }
+            P2 { x: 10.5, z: 6.3 }
+        ]
+        waypoints: [
+            P2 { x: 0.0, z: 4.6 }
+            P2 { x: 0.0, z: -4.8 }
+            P2 { x: -6.0, z: 4.2 }
+            P2 { x: 6.0, z: 4.2 }
+            P2 { x: -6.0, z: -4.2 }
+            P2 { x: 6.0, z: -4.2 }
+            P2 { x: -8.6, z: 0.0 }
+            P2 { x: 8.6, z: 0.0 }
+            P2 { x: -3.5, z: 0.0 }
+            P2 { x: 3.5, z: 0.0 }
+            P2 { x: 0.0, z: -2.5 }
+            P2 { x: 0.0, z: 2.8 }
+            P2 { x: -9.0, z: 5.0 }
+            P2 { x: 9.0, z: 5.0 }
+            P2 { x: -9.0, z: -5.0 }
+            P2 { x: 9.0, z: -5.0 }
+            P2 { x: -10.0, z: 2.5 }
+            P2 { x: 10.0, z: -2.5 }
+        ]
+        colliders: [
+            .Aabb { min_x: -2.3, max_x: 2.3, min_z: -0.7, max_z: 0.7 }
+            .Aabb { min_x: -4.44, max_x: -3.16, min_z: 1.98, max_z: 3.22 }
+            .Aabb { min_x: 3.16, max_x: 4.44, min_z: 1.98, max_z: 3.22 }
+            .Aabb { min_x: -10.45, max_x: -9.75, min_z: -1.5, max_z: 1.5 }
+            .Aabb { min_x: -7.0, max_x: -5.0, min_z: -6.64, max_z: -6.16 }
+            .Aabb { min_x: 5.0, max_x: 7.0, min_z: -6.64, max_z: -6.16 }
+            .Aabb { min_x: -10.15, max_x: -9.45, min_z: 5.55, max_z: 6.25 }
+            .Aabb { min_x: 9.45, max_x: 10.15, min_z: -6.25, max_z: -5.55 }
+            .Circle { x: -5.0, z: -5.9, r: 0.42 }
+            .Circle { x: 5.0, z: 5.9, r: 0.42 }
+        ]
+    }
+}
+
+priv fn arena_parliament() -> Arena {
+    Arena {
+        bounds: .Rect { hx: 8.0, hz: 12.0, height: 4.4 }
+        spawns: [
+            P2 { x: 6.8, z: 8.0 }
+            P2 { x: 6.8, z: 0.0 }
+            P2 { x: 6.8, z: -8.0 }
+            P2 { x: -6.8, z: 8.0 }
+            P2 { x: -6.8, z: 0.0 }
+            P2 { x: -6.8, z: -8.0 }
+            P2 { x: 0.0, z: -10.5 }
+            P2 { x: 2.8, z: 10.6 }
+        ]
+        waypoints: [
+            P2 { x: 6.8, z: -9.5 }
+            P2 { x: 6.8, z: -4.0 }
+            P2 { x: 6.8, z: 3.0 }
+            P2 { x: 6.8, z: 9.0 }
+            P2 { x: -6.8, z: -9.5 }
+            P2 { x: -6.8, z: -4.0 }
+            P2 { x: -6.8, z: 3.0 }
+            P2 { x: -6.8, z: 9.0 }
+            P2 { x: 1.5, z: -10.5 }
+            P2 { x: -1.5, z: -7.0 }
+            P2 { x: 1.5, z: -1.5 }
+            P2 { x: -1.5, z: 1.5 }
+            P2 { x: 1.5, z: 5.0 }
+            P2 { x: -1.5, z: 7.0 }
+            P2 { x: 0.0, z: 10.8 }
+            P2 { x: 0.0, z: -11.0 }
+            P2 { x: 4.1, z: -6.3 }
+            P2 { x: -4.1, z: 6.3 }
+        ]
+        colliders: [
+            .Aabb { min_x: 2.6, max_x: 3.6, min_z: -5.5, max_z: 5.5 }
+            .Aabb { min_x: -3.6, max_x: -2.6, min_z: -5.5, max_z: 5.5 }
+            .Aabb { min_x: 4.6, max_x: 5.6, min_z: -5.5, max_z: 5.5 }
+            .Aabb { min_x: -5.6, max_x: -4.6, min_z: -5.5, max_z: 5.5 }
+            .Aabb { min_x: -0.7, max_x: 0.7, min_z: -3.0, max_z: 3.0 }
+            .Aabb { min_x: -0.31, max_x: 0.31, min_z: -4.43, max_z: -3.97 }
+            .Aabb { min_x: -0.31, max_x: 0.31, min_z: 3.97, max_z: 4.43 }
+            .Aabb { min_x: -0.8, max_x: 0.8, min_z: 8.8, max_z: 10.2 }
+        ]
+    }
+}
+
+priv fn arena_dacha() -> Arena {
+    Arena {
+        bounds: .Rect { hx: 15.0, hz: 6.5, height: 4.0 }
+        spawns: [
+            P2 { x: 12.5, z: 4.6 }
+            P2 { x: 4.0, z: 4.6 }
+            P2 { x: -4.0, z: 4.6 }
+            P2 { x: -12.5, z: 4.6 }
+            P2 { x: -12.5, z: -4.6 }
+            P2 { x: -4.0, z: -4.6 }
+            P2 { x: 4.0, z: -4.6 }
+            P2 { x: 12.5, z: -4.6 }
+        ]
+        waypoints: [
+            P2 { x: 0.0, z: 1.8 }
+            P2 { x: 0.0, z: -1.8 }
+            P2 { x: -10.0, z: -2.5 }
+            P2 { x: -5.0, z: -2.5 }
+            P2 { x: 0.0, z: -2.5 }
+            P2 { x: 5.0, z: -2.5 }
+            P2 { x: 10.0, z: -2.5 }
+            P2 { x: -10.0, z: 2.5 }
+            P2 { x: -5.0, z: 2.5 }
+            P2 { x: 0.0, z: 2.5 }
+            P2 { x: 5.0, z: 2.5 }
+            P2 { x: 10.0, z: 2.5 }
+            P2 { x: -13.0, z: 3.0 }
+            P2 { x: -13.0, z: -3.0 }
+            P2 { x: 13.0, z: 3.0 }
+            P2 { x: 13.0, z: -3.0 }
+            P2 { x: -12.0, z: 0.0 }
+            P2 { x: 12.0, z: 0.0 }
+        ]
+        colliders: [
+            .Aabb { min_x: -13.45, max_x: -12.75, min_z: -1.5, max_z: 1.5 }
+            .Aabb { min_x: -9.0, max_x: -1.0, min_z: -0.8, max_z: 0.8 }
+            .Aabb { min_x: 1.0, max_x: 9.0, min_z: -0.8, max_z: 0.8 }
+            .Aabb { min_x: -10.35, max_x: -9.45, min_z: -0.48, max_z: 0.48 }
+            .Aabb { min_x: 9.45, max_x: 10.35, min_z: -0.48, max_z: 0.48 }
+            .Aabb { min_x: -5.3, max_x: -4.7, min_z: -1.5, max_z: -0.9 }
+            .Aabb { min_x: -5.3, max_x: -4.7, min_z: 0.9, max_z: 1.5 }
+            .Aabb { min_x: 4.7, max_x: 5.3, min_z: -1.5, max_z: -0.9 }
+            .Aabb { min_x: 4.7, max_x: 5.3, min_z: 0.9, max_z: 1.5 }
+            .Aabb { min_x: -12.0, max_x: -10.0, min_z: -6.14, max_z: -5.66 }
+            .Aabb { min_x: 10.0, max_x: 12.0, min_z: -6.14, max_z: -5.66 }
+            .Circle { x: 0.0, z: 0.0, r: 0.42 }
+        ]
+    }
+}
+
+priv fn arena_bunker() -> Arena {
+    Arena {
+        bounds: .Rect { hx: 8.5, hz: 6.0, height: 3.0 }
+        spawns: [
+            P2 { x: 7.2, z: 4.7 }
+            P2 { x: 7.2, z: -4.7 }
+            P2 { x: -7.2, z: 4.7 }
+            P2 { x: -7.2, z: -4.7 }
+            P2 { x: 0.0, z: 5.0 }
+            P2 { x: 0.0, z: -5.0 }
+            P2 { x: 7.5, z: 0.0 }
+            P2 { x: -7.5, z: 0.0 }
+        ]
+        waypoints: [
+            P2 { x: 7.0, z: 4.3 }
+            P2 { x: 7.0, z: -4.3 }
+            P2 { x: -7.0, z: 4.3 }
+            P2 { x: -7.0, z: -4.3 }
+            P2 { x: 0.0, z: 4.95 }
+            P2 { x: 0.0, z: -4.95 }
+            P2 { x: 7.4, z: 0.0 }
+            P2 { x: -7.4, z: 0.0 }
+            P2 { x: 3.3, z: 3.3 }
+            P2 { x: -3.3, z: 3.3 }
+            P2 { x: -3.3, z: -3.3 }
+            P2 { x: 3.3, z: -3.3 }
+            P2 { x: 3.5, z: 0.0 }
+            P2 { x: -3.5, z: 0.0 }
+            P2 { x: 0.0, z: 2.9 }
+            P2 { x: 0.0, z: -2.9 }
+            P2 { x: 5.0, z: 2.5 }
+        ]
+        colliders: [
+            .Aabb { min_x: -1.5, max_x: 1.5, min_z: -0.8, max_z: 0.8 }
+            .Aabb { min_x: 2.0, max_x: 2.6, min_z: -0.3, max_z: 0.3 }
+            .Aabb { min_x: 0.74, max_x: 1.56, min_z: 1.582, max_z: 2.402 }
+            .Aabb { min_x: -1.56, max_x: -0.74, min_z: 1.582, max_z: 2.402 }
+            .Aabb { min_x: -2.6, max_x: -2.0, min_z: -0.3, max_z: 0.3 }
+            .Aabb { min_x: -1.56, max_x: -0.74, min_z: -2.402, max_z: -1.582 }
+            .Aabb { min_x: 0.74, max_x: 1.56, min_z: -2.402, max_z: -1.582 }
+            .Aabb { min_x: -1.0, max_x: 1.0, min_z: -4.5, max_z: -3.9 }
+            .Aabb { min_x: -1.0, max_x: 1.0, min_z: 3.9, max_z: 4.5 }
+            .Circle { x: -5.5, z: 0.0, r: 0.42 }
+            .Circle { x: 5.5, z: 0.0, r: 0.42 }
+        ]
+    }
+}
+
+priv fn arena_villa() -> Arena {
+    Arena {
+        bounds: .Ellipse { a: 14.0, b: 10.0, height: 6.0 }
+        spawns: [
+            P2 { x: 0.0, z: 8.5 }
+            P2 { x: 9.0, z: 3.8 }
+            P2 { x: -9.0, z: 3.8 }
+            P2 { x: -8.7, z: -3.6 }
+            P2 { x: 8.7, z: -3.6 }
+            P2 { x: 5.5, z: -7.6 }
+            P2 { x: -5.5, z: -7.6 }
+            P2 { x: -12.0, z: 0.0 }
+        ]
+        waypoints: [
+            P2 { x: 0.0, z: 6.5 }
+            P2 { x: 0.0, z: 3.0 }
+            P2 { x: 0.0, z: -3.0 }
+            P2 { x: 5.5, z: 0.0 }
+            P2 { x: -5.5, z: 0.0 }
+            P2 { x: 9.3, z: 5.0 }
+            P2 { x: -9.3, z: 5.0 }
+            P2 { x: -9.3, z: -5.0 }
+            P2 { x: 9.3, z: -5.0 }
+            P2 { x: 11.5, z: 0.0 }
+            P2 { x: -11.8, z: 0.0 }
+            P2 { x: 6.0, z: -8.3 }
+            P2 { x: -6.0, z: -8.3 }
+            P2 { x: 0.0, z: -6.0 }
+            P2 { x: 2.5, z: 1.5 }
+            P2 { x: -2.5, z: -1.5 }
+            P2 { x: 0.0, z: 9.2 }
+        ]
+        colliders: [
+            .Aabb { min_x: -2.6, max_x: 2.6, min_z: -8.8, max_z: -7.8 }
+            .Aabb { min_x: -2.8, max_x: 2.8, min_z: -9.7, max_z: -9.3 }
+            .Aabb { min_x: 12.4, max_x: 12.8, min_z: -1.7, max_z: 1.7 }
+            .Aabb { min_x: -1.0, max_x: 1.0, min_z: -1.0, max_z: 1.0 }
+            .Aabb { min_x: 8.95, max_x: 11.05, min_z: -1.65, max_z: -0.95 }
+            .Aabb { min_x: 8.95, max_x: 11.05, min_z: 0.95, max_z: 1.65 }
+            .Aabb { min_x: -11.05, max_x: -8.95, min_z: -1.65, max_z: -0.95 }
+            .Aabb { min_x: -11.05, max_x: -8.95, min_z: 0.95, max_z: 1.65 }
+            .Circle { x: 8.49, z: 5.66, r: 0.4 }
+            .Circle { x: -8.49, z: 5.66, r: 0.4 }
+            .Circle { x: -8.49, z: -5.66, r: 0.4 }
+            .Circle { x: 8.49, z: -5.66, r: 0.4 }
+        ]
+    }
+}

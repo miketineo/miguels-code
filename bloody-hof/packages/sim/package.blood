@@ -1,0 +1,12 @@
+/// The whole game server without sockets: messages in, messages out. Also runs Couch Foam in the browser.
+Package {
+    name: "sim"
+    deps: [
+        Dep { name: "matchmaking", caps: [] }
+        Dep { name: "protocol", caps: [] }
+        Dep { name: "rules", caps: [] }
+    ]
+    caps: []
+    test_caps: []
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

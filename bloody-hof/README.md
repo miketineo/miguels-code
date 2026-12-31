@@ -3,25 +3,29 @@
 A from-scratch rewrite of [House of Farts](https://github.com/TheAudacityIO/house-of-farts),
 the 8-player foam-blaster FPS, in [Blood](https://blood-lang.org/).
 
-**Status:** scouting. There is no playable code yet.
+**Status:** in progress. The server serves the wasm client and it draws a scene;
+matches are not playable yet.
 
 ## Direction
 
 - **Server:** Blood, native. Static files and WebSocket on one port.
 - **Client:** Blood compiled to WebAssembly, drawn with WebGL2. JavaScript is
   only a thin host for browser APIs. No Three.js.
-- **Shared:** one Blood package with the game rules, used by both.
+- **Shared:** `sim`, the whole game server without sockets. The server uses it
+  online and the browser runs it for offline play.
 
-## Components
+## Run
 
-| Component | Covers |
-|---|---|
-| backend | HTTP, WebSocket, room ticks, wire protocol |
-| matchmaking | public rooms, room codes, teams, round lifecycle |
-| game-rules | guns, damage, melee, bots, arenas |
-| frontend-render | WebGL2 scene, characters, effects |
-| frontend-client | input, movement, netcode, menus, HUD, audio |
-| build-test | workspace, builds, unit and browser tests |
+Needs Blood 0.0.28 on `PATH` (or `BLOOD=/path/to/blood`) and, on macOS,
+`brew install llvm lld` for the wasm build.
+
+```sh
+scripts/build.sh && dist/server     # http://localhost:8787
+scripts/check.sh                    # checks, tests, both builds
+scripts/e2e.sh                      # browser tests, needs Google Chrome
+```
+
+`CONTRACT.md` describes the packages and how they fit together.
 
 Not in the first version: ads, accounts, live deployment.
 

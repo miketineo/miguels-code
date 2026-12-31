@@ -1,0 +1,69 @@
+/// Menu state machine. It never sees the DOM: it returns ops for JS to apply with `textContent` / `classList`.
+namespace client
+
+@derive(Copy, Eq)
+pub enum Screen { Title, Costume, Lobby, Countdown, Lock, Playing, Pause, End }
+
+@derive(Copy, Eq)
+pub enum Key { Up, Down, Left, Right, Enter, Back }
+
+@derive(Eq)
+pub enum Op {
+    Show(Screen)
+    Text { id: str, value: str }
+    Select { list: str, index: u32 }
+    Sound(str)
+    Save { key: str, value: str }
+}
+
+pub struct Menu {
+    pub screen: Screen = .Title
+    pub picker: bool = false
+    pub sel: u32 = 0
+    pub mode: u32 = 0
+    pub ops: Vec<Op> = []
+}
+
+pub fn mode_name(i: u32) -> str {
+    match i {
+        0 => "FOAM ROYALE"
+        1 => "FOAM WARS 4v4"
+        2 => "HOUSE PARTY"
+        _ => "COUCH FOAM"
+    }
+}
+
+/// The room code rule: upper-case, `A-Z 0-9 -` only, 16 characters at most.
+pub fn clean_code(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(raw) {
+        let c = if b >= 'a' && b <= 'z' { b - 32 } else { b }
+        let ok = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
+        if ok && out.len() < 16 { out.push_byte(c) }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+pub fn title_key(mut m: Menu, k: Key) {
+    if !m.picker {
+        match k {
+            .Enter => { m.screen = .Costume; m.ops.push(.Sound("select")); m.ops.push(.Show(.Costume)) }
+            .Down => { m.picker = true; m.sel = 0; m.ops.push(.Select { list: "mode-grid", index: 0 }) }
+            _ => {}
+        }
+        return
+    }
+    match k {
+        .Down | .Right => { m.sel = (m.sel + 1) % 4; m.ops.push(.Select { list: "mode-grid", index: m.sel }) }
+        .Up | .Left => { m.sel = (m.sel + 3) % 4; m.ops.push(.Select { list: "mode-grid", index: m.sel }) }
+        .Enter => {
+            m.mode = m.sel
+            m.picker = false
+            m.screen = .Costume
+            m.ops.push(.Save { key: "hof.lastMode", value: mode_name(m.sel) })
+            m.ops.push(.Text { id: "play-sub", value: mode_name(m.sel) })
+            m.ops.push(.Show(.Costume))
+        }
+        .Back => m.picker = false
+    }
+}

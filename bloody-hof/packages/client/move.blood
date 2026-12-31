@@ -1,0 +1,264 @@
+/// Local player movement: stance, sprint tank, dash, jump and circle-vs-world collision.
+namespace client
+
+pub const RADIUS: f64 = 0.42
+pub const KEY_FWD: u32 = 1
+pub const KEY_BACK: u32 = 2
+pub const KEY_LEFT: u32 = 4
+pub const KEY_RIGHT: u32 = 8
+pub const KEY_SPRINT: u32 = 16
+pub const KEY_JUMP: u32 = 32
+pub const KEY_CROUCH: u32 = 64
+pub const EV_PRONE: u32 = 1
+pub const EV_DASH: u32 = 2
+
+@derive(Copy, Eq)
+pub enum Collider {
+    Aabb { min_x: f64, max_x: f64, min_z: f64, max_z: f64 }
+    Circle { x: f64, z: f64, r: f64 }
+}
+
+@derive(Copy, Eq)
+pub enum Bounds {
+    Rect { hx: f64, hz: f64 }
+    Ellipse { a: f64, b: f64 }
+}
+
+@derive(Copy, Eq)
+pub struct P2 {
+    pub x: f64
+    pub z: f64
+}
+
+/// One frame of input. `keys` holds level bits (`KEY_*`), `edges` one-shot bits (`EV_*`).
+@derive(Copy, Eq)
+pub struct Input {
+    pub keys: u32 = 0
+    pub edges: u32 = 0
+    pub stick_x: f64 = 0.0
+    pub stick_y: f64 = 0.0
+}
+
+@derive(Copy, Eq)
+pub struct Player {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub vx: f64 = 0.0
+    pub vy: f64 = 0.0
+    pub vz: f64 = 0.0
+    pub yaw: f64 = 0.0
+    pub pitch: f64 = 0.0
+    pub grounded: bool = true
+    pub st: u32 = 0
+    pub st_t: f64 = 0.0
+    pub eye: f64 = 1.55
+    pub stamina: f64 = 100.0
+    pub idle: f64 = 1.0
+    pub dash: u32 = 2
+    pub dash_t: f64 = 0.0
+    pub dash_re: f64 = 5.0
+    pub dash_x: f64 = 0.0
+    pub dash_z: f64 = 0.0
+}
+
+fn clampf(v: f64, lo: f64, hi: f64) -> f64 { if v < lo { lo } else if v > hi { hi } else { v } }
+fn minf(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+fn maxf(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+fn len2(x: f64, z: f64) -> f64 { std.f64.sqrt(x * x + z * z) }
+
+/// Pushes a circle out of one collider; `.None` when they do not touch.
+pub fn push_out(p: P2, r: f64, c: Collider) -> Option<P2> {
+    match c {
+        .Aabb { min_x, max_x, min_z, max_z } => {
+            let cx = clampf(p.x, min_x, max_x)
+            let cz = clampf(p.z, min_z, max_z)
+            let dx = p.x - cx
+            let dz = p.z - cz
+            let d2 = dx * dx + dz * dz
+            if d2 >= r * r { return .None }
+            if d2 > 0.00000001 {
+                let d = std.f64.sqrt(d2)
+                let k = (r - d) / d
+                return .Some(P2 { x: p.x + dx * k, z: p.z + dz * k })
+            }
+            let l = p.x - min_x
+            let rr = max_x - p.x
+            let t = p.z - min_z
+            let b = max_z - p.z
+            let m = minf(minf(l, rr), minf(t, b))
+            if m == l { return .Some(P2 { x: min_x - r, z: p.z }) }
+            if m == rr { return .Some(P2 { x: max_x + r, z: p.z }) }
+            if m == t { return .Some(P2 { x: p.x, z: min_z - r }) }
+            .Some(P2 { x: p.x, z: max_z + r })
+        }
+        .Circle { x, z, r: cr } => {
+            let dx = p.x - x
+            let dz = p.z - z
+            let rr = r + cr
+            let d2 = dx * dx + dz * dz
+            if d2 >= rr * rr || d2 < 0.00000001 { return .None }
+            let d = std.f64.sqrt(d2)
+            let k = (rr - d) / d
+            .Some(P2 { x: p.x + dx * k, z: p.z + dz * k })
+        }
+    }
+}
+
+/// Up to three passes over every collider, then the arena edge.
+pub fn resolve(start: P2, r: f64, cs: [Collider], b: Bounds) -> P2 {
+    let p: P2 = start
+    for _ in 0..3 {
+        let moved = false
+        for c in cs {
+            if push_out(p, r, c) is .Some(q) {
+                p = q
+                moved = true
+            }
+        }
+        if !moved { break }
+    }
+    clamp_bounds(p, r, b)
+}
+
+pub fn clamp_bounds(p: P2, r: f64, b: Bounds) -> P2 {
+    match b {
+        .Rect { hx, hz } => P2 { x: clampf(p.x, r - hx, hx - r), z: clampf(p.z, r - hz, hz - r) }
+        .Ellipse { a, b: bb } => {
+            let ea = a - r
+            let eb = bb - r
+            let n = (p.x * p.x) / (ea * ea) + (p.z * p.z) / (eb * eb)
+            if n <= 1.0 { return p }
+            let s = 1.0 / std.f64.sqrt(n)
+            P2 { x: p.x * s, z: p.z * s }
+        }
+    }
+}
+
+fn eye_of(st: u32) -> f64 { if st == 0 { 1.55 } else if st == 1 { 1.55 * 0.62 } else { 0.45 } }
+fn speed_of(st: u32) -> f64 { if st == 0 { 1.0 } else if st == 1 { 0.55 } else { 0.25 } }
+
+fn axis(keys: u32, pos: u32, neg: u32) -> f64 {
+    let a = if (keys & pos) != 0 { 1.0 } else { 0.0 }
+    let b = if (keys & neg) != 0 { 1.0 } else { 0.0 }
+    a - b
+}
+
+/// Relative mouse look, in pixels, at `k` radians per pixel (0.0023 mouse, 0.0045 touch and pad).
+pub fn look(mut p: Player, dx: f64, dy: f64, k: f64) {
+    p.yaw -= dx * k
+    p.pitch = clampf(p.pitch - dy * k, -1.45, 1.45)
+}
+
+/// Advances the living player by `dt` seconds (the caller clamps `dt` to 0.05).
+pub fn step(mut p: Player, inp: Input, dt: f64, cs: [Collider], b: Bounds) {
+    let ix = axis(inp.keys, KEY_RIGHT, KEY_LEFT)
+    let iz = axis(inp.keys, KEY_BACK, KEY_FWD)
+    if inp.stick_x != 0.0 || inp.stick_y != 0.0 {
+        ix = inp.stick_x
+        iz = 0.0 - inp.stick_y
+    }
+    let sn = std.f64.sin(p.yaw)
+    let cs_y = std.f64.cos(p.yaw)
+    if (inp.edges & EV_PRONE) != 0 && p.st_t <= 0.0 {
+        p.st = if p.st == 2 { 0 } else { 2 }
+        p.st_t = 0.4
+    }
+    if (inp.edges & EV_DASH) != 0 && p.st != 2 && p.st_t <= 0.0 && p.dash > 0 {
+        let l = len2(ix, iz)
+        let (dx, dz) = if l > 0.0 {
+            ((ix / l) * cs_y + (iz / l) * sn, (iz / l) * cs_y - (ix / l) * sn)
+        } else { (0.0 - sn, 0.0 - cs_y) }
+        p.dash -= 1
+        p.dash_t = 0.28
+        p.dash_x = dx * 11.0
+        p.dash_z = dz * 11.0
+    }
+    if p.st_t <= 0.0 && p.st != 2 { p.st = if (inp.keys & KEY_CROUCH) != 0 { 1 } else { 0 } }
+    let st = p.st
+    if p.st_t > 0.0 {
+        ix = 0.0
+        iz = 0.0
+        p.vx = 0.0
+        p.vz = 0.0
+    }
+    let moving = ix != 0.0 || iz != 0.0
+    let want = (inp.keys & KEY_SPRINT) != 0 && iz < 0.0 && st == 0
+    let sprint = want && (if p.idle == 0.0 { p.stamina > 0.0 } else { p.stamina >= 15.0 })
+    let speed = (if sprint { 7.2 } else { 5.4 }) * speed_of(st)
+    if moving {
+        let l = len2(ix, iz)
+        let m = minf(1.0, l)
+        let nx = ix / l * m
+        let nz = iz / l * m
+        let k = minf(1.0, 12.0 * dt)
+        p.vx += ((nx * cs_y + nz * sn) * speed - p.vx) * k
+        p.vz += ((nz * cs_y - nx * sn) * speed - p.vz) * k
+    } else {
+        let k = maxf(0.0, 1.0 - 12.0 * dt)
+        p.vx *= k
+        p.vz *= k
+    }
+    if p.dash_t > 0.0 {
+        p.dash_t = maxf(0.0, p.dash_t - dt)
+        let k = if p.dash_t <= 0.0 { 0.0 } else { maxf(0.0, 1.0 - dt / 0.28) }
+        p.dash_x *= k
+        p.dash_z *= k
+    }
+    p.x += (p.vx + p.dash_x) * dt
+    p.z += (p.vz + p.dash_z) * dt
+    if (inp.keys & KEY_JUMP) != 0 && p.grounded {
+        p.vy = 5.2
+        p.grounded = false
+        p.st = 0
+        p.st_t = 0.0
+    }
+    p.vy -= 14.0 * dt
+    p.y += p.vy * dt
+    if p.y <= 0.0 {
+        p.y = 0.0
+        p.vy = 0.0
+        p.grounded = true
+    }
+    let q = resolve(P2 { x: p.x, z: p.z }, RADIUS, cs, b)
+    p.x = q.x
+    p.z = q.z
+    p.eye += (eye_of(st) - p.eye) * minf(1.0, dt / 0.12)
+    if p.st_t > 0.0 { p.st_t = maxf(0.0, p.st_t - dt) }
+    if sprint {
+        p.stamina = maxf(0.0, p.stamina - 30.0 * dt)
+        p.idle = 0.0
+    } else {
+        p.idle += dt
+        if p.idle >= 1.0 { p.stamina = minf(100.0, p.stamina + 20.0 * dt) }
+    }
+    if p.dash < 2 && p.stamina > 25.0 {
+        p.dash_re -= dt
+        if p.dash_re <= 0.0 {
+            p.dash += 1
+            p.dash_re = 5.0
+        }
+    }
+}
+
+fn furniture(x: f64, z: f64, ry: f64, hw: f64, hd: f64) -> Collider {
+    let c = std.f64.abs(std.f64.cos(ry))
+    let s = std.f64.abs(std.f64.sin(ry))
+    let ex = c * hw + s * hd
+    let ez = s * hw + c * hd
+    .Aabb { min_x: x - ex, max_x: x + ex, min_z: z - ez, max_z: z + ez }
+}
+
+/// THE EGG OFFICE movement colliders.
+pub fn egg() -> Vec<Collider> {
+    let half = 1.5707963267948966
+    [
+        furniture(0.0, -2.4, 0.0, 1.2, 0.6), furniture(0.0, -3.4, 0.0, 0.3, 0.3),
+        furniture(-2.8, 1.4, half, 1.2, 0.48), furniture(2.8, 1.4, 0.0 - half, 1.2, 0.48),
+        furniture(0.0, 1.4, 0.0, 0.7, 0.35),
+        furniture(-8.0, -3.6, 0.6, 1.0, 0.24), furniture(8.0, -3.6, -0.6, 1.0, 0.24),
+        .Circle { x: -6.8, z: 4.6, r: 0.42 }, .Circle { x: 6.8, z: 4.6, r: 0.42 },
+        .Circle { x: -8.4, z: -0.5, r: 0.42 }, .Circle { x: 8.4, z: -0.5, r: 0.42 },
+        furniture(-9.4, 2.4, 0.0, 0.35, 0.35), furniture(9.4, 2.4, 0.0, 0.35, 0.35),
+    ]
+}

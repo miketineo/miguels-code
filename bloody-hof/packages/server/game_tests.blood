@@ -1,0 +1,31 @@
+namespace server
+
+fn test_conn() -> Conn {
+    Conn { id: 1, fd: -1, rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), message: std.bytes.Bytes.new(), refilled: 0, last_seen: 0, last_ping: 0, opened: 0 }
+}
+
+test "a flood passes only the burst, then refills at the rate" {
+    let c = test_conn()
+    let passed: u64 = 0
+    for _ in 0..10_000 { if c.allow(0) { passed += 1 } }
+    assert passed == 120
+    passed = 0
+    for _ in 0..10_000 { if c.allow(1_000_000_000) { passed += 1 } }
+    assert passed == 60
+}
+
+test "text split across frames and reads is joined" {
+    let c = test_conn()
+    http.ws_encode_frame_into(mut c.rx, false, http.WS_OPCODE_TEXT, "he", .Some([1, 2, 3, 4]))
+    assert c.next_text(5) == .None
+    http.ws_encode_frame_into(mut c.rx, true, http.WS_OPCODE_CONTINUATION, "llo", .Some([1, 2, 3, 4]))
+    assert c.next_text(6) == .Some("hello")
+    assert c.last_seen == 6 && !c.closing
+}
+
+test "an unmasked client frame hangs up" {
+    let c = test_conn()
+    http.ws_encode_frame_into(mut c.rx, true, http.WS_OPCODE_TEXT, "hi", .None)
+    assert c.next_text(1) == .None
+    assert c.closing
+}

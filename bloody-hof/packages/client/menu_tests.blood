@@ -1,0 +1,33 @@
+namespace client
+
+test "picker wraps and chooses a mode" {
+    let m = Menu {}
+    title_key(mut m, .Down)
+    title_key(mut m, .Up)
+    assert m.sel == 3
+    m.ops.clear()
+    title_key(mut m, .Enter)
+    assert m.screen == .Costume
+    assert m.ops[1] == Op.Text { id: "play-sub", value: "COUCH FOAM" }
+}
+
+test "room codes are cleaned" {
+    assert clean_code("ab c-<1>é") == "ABC-1"
+    assert clean_code("aaaaaaaaaaaaaaaaaaaaaaaa").len() == 16
+}
+
+test "a shot is quieter with distance and never clips" {
+    let near: [f32; 9600] = [0.0; 9600]
+    let far: [f32; 9600] = [0.0; 9600]
+    let n = hof_fart(3, 1.0, 0.0, 48000.0, mut near)
+    let _ = hof_fart(3, 0.7, 20.0, 48000.0, mut far)
+    assert n == 8160
+    let a = 0.0
+    let b = 0.0
+    for i in 0..9600 {
+        a = std.f64.max(a, std.f64.abs(near[i].to_f64()))
+        b = std.f64.max(b, std.f64.abs(far[i].to_f64()))
+    }
+    assert a > 0.3 && a < 0.8
+    assert b < a / 3.0
+}

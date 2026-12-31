@@ -1,0 +1,67 @@
+/// The line between the game (`world.blood`) and the interface (`menu.blood`, `hud.blood`).
+namespace client
+
+@derive(Copy, Eq, Show)
+pub enum PlayMode { Royale, Wars, Party, Couch }
+
+/// What the player chose before a match.
+@derive(Eq)
+pub struct Setup {
+    pub mode: PlayMode,
+    pub teams: bool,
+    pub size: u8,
+    pub fill: bool,
+    pub costume: u8,
+    pub handle: str,
+    /// Joining a friend's room; wins over the other fields.
+    pub code: Option<str> = .None,
+    /// An arena id from `rules.ARENA_IDS`; `.None` lets the server choose.
+    pub arena: Option<str> = .None,
+}
+
+/// The interface asks; the game does.
+@derive(Eq)
+pub enum UiAct { Start(Setup), Resume, Pause, Leave, Rematch, SkipFinale }
+
+/// The game tells; the interface shows.
+pub enum GameNote {
+    Connecting,
+    /// The room is known. `code` is empty for Couch Foam.
+    Joined { code: str, arena: str, live: bool },
+    /// Seats while waiting: humans, bots, capacity.
+    Waiting { humans: u32, bots: u32, size: u32 },
+    Live,
+    Failed { why: str },
+    Ko { by: str, verb: str, victim: str, mine: bool, me: bool },
+    Taunt { from: str, text: str },
+    GunUp { level: u32 },
+    Hit { head: bool, points: u32, x: f32, y: f32 },
+    Hurt { amount: f32 },
+    Ended { winner: str, won: bool, rows: Vec<Row> },
+    Sound { id: SoundId, dist: f32 },
+}
+
+@derive(Copy, Eq, Show)
+pub enum SoundId { Fart, FartBig, Dry, Reload, Jump, Land, Dash, Swing, Smack, Hit, HeadHit, Hurt, Ko, Die, GunUp, Alarm, Boom, Select, Back, Tick, Win, Lose }
+
+@derive(Eq)
+pub struct Row { pub name: str, pub handle: str, pub costume: u8, pub team: u8, pub kos: u32, pub level: u32, pub score: i32, pub me: bool }
+
+/// Continuous HUD values, sent every frame. The interface emits an op only when a shown value changes.
+pub struct HudView {
+    /// Seconds left; negative when the clock is not running.
+    pub time: f32 = -1.0,
+    pub hp: f32 = 100.0,
+    pub ammo: u32 = 0,
+    pub clip: u32 = 0,
+    pub reloading: bool = false,
+    pub gun: u32 = 1,
+    /// Highest gun unlocked.
+    pub level: u32 = 1,
+    pub stamina: f32 = 100.0,
+    pub dashes: u32 = 2,
+    pub score: i32 = 0,
+    pub red: i32 = 0,
+    pub blue: i32 = 0,
+    pub rows: Vec<Row> = [],
+}

@@ -1,0 +1,10 @@
+/// Turns a `Scene` into instance buffers for WebGL2. Pure.
+Package {
+    name: "gfx"
+    deps: [
+        Dep { name: "math", source: .Blood, caps: [] }
+        Dep { name: "rules", caps: [] }
+    ]
+    caps: []
+    test_caps: []
+}

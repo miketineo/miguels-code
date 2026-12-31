@@ -1,0 +1,74 @@
+/// Everything the renderer needs for one frame. The client fills it; the renderer only reads it.
+namespace gfx
+
+pub struct Camera {
+    pub eye: math.Vec3 = math.Vec3 { x: 0.0, y: 1.55, z: 0.0 },
+    pub yaw: f32 = 0.0,
+    pub pitch: f32 = 0.0,
+    pub roll: f32 = 0.0,
+    pub fov: f32 = 75.0,
+}
+
+/// A player other than the local one, or anyone during the finale replay.
+pub struct Body {
+    pub id: u64,
+    pub costume: u8,
+    pub variant: u8 = 0,
+    /// 0 none, 1 red, 2 blue.
+    pub team: u8 = 0,
+    pub pos: math.Vec3,
+    pub yaw: f32,
+    pub pitch: f32 = 0.0,
+    /// 0 stand, 1 crouch, 2 prone.
+    pub stance: u8 = 0,
+    pub speed: f32 = 0.0,
+    pub alive: bool = true,
+    /// Seconds since death, or since respawn when alive.
+    pub life_t: f32 = 99.0,
+    pub shield: bool = false,
+    pub gun: u32 = 1,
+    /// Seconds into a melee swing; negative when not swinging.
+    pub swing: f32 = -1.0,
+}
+
+pub struct DartView { pub pos: math.Vec3, pub vel: math.Vec3, pub scale: f32 = 1.0, pub duck: bool = false }
+
+/// THE FOOTBALL in flight. `t` is seconds since the button press.
+pub struct StrikeView { pub at: math.Vec3, pub t: f32 }
+
+/// The local player's hands.
+pub struct Hands {
+    pub visible: bool = true,
+    pub costume: u8 = 0,
+    pub gun: u32 = 1,
+    /// 1 right after a shot, decaying to 0.
+    pub recoil: f32 = 0.0,
+    pub muzzle: f32 = 0.0,
+    pub bob: f32 = 0.0,
+    /// 0 to 1 while reloading; negative otherwise.
+    pub reload: f32 = -1.0,
+    /// THE FOOTBALL's case lid, 1 to 0; negative when shut.
+    pub case_t: f32 = -1.0,
+    pub swing: f32 = -1.0,
+}
+
+/// One-shot effects. The renderer owns the particles they start.
+pub enum Fx {
+    Burst { at: math.Vec3, color: u32, count: u32, speed: f32, life: f32 },
+    Boom { at: math.Vec3 },
+}
+
+pub struct Scene {
+    pub time: f32 = 0.0,
+    pub dt: f32 = 0.0,
+    pub aspect: f32 = 1.6,
+    /// Index into `rules.ARENA_IDS`.
+    pub arena: u64 = 0,
+    pub camera: Camera = Camera {},
+    pub hands: Hands = Hands {},
+    pub bodies: Vec<Body> = [],
+    pub darts: Vec<DartView> = [],
+    pub strikes: Vec<StrikeView> = [],
+    /// Drained by the client after each frame.
+    pub fx: Vec<Fx> = [],
+}

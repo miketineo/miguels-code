@@ -1,0 +1,83 @@
+namespace gfx
+
+/// Renderer state that outlives a frame.
+pub struct Gfx { pub list: DrawList }
+
+pub fn new_gfx() -> Gfx { Gfx { list: DrawList.new() } }
+
+/// Column-major view-projection, three.js camera convention (YXZ, looks down -z, y up).
+pub fn view_proj(eye: math.Vec3, yaw: f32, pitch: f32, fov_deg: f32, aspect: f32) -> math.Mat4 {
+    let q = math.Quat.from_rotation_y(yaw).mul(math.Quat.from_rotation_x(pitch))
+    let view = math.Transform.from_rotation_translation(q, eye).inverse().to_mat4()
+    math.Mat4.perspective_rh_no(fov_deg * std.f32.PI / 180.0, aspect, 0.05, 120.0).mul(view)
+}
+
+/// The sun's view-projection for the shadow map (three.js: at (6, 9, 8), 28 m square, far 40).
+pub fn sun_proj() -> math.Mat4 {
+    let view = math.Mat4.look_at_rh(math.Vec3.new(6.0, 9.0, 8.0), math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(0.0, 1.0, 0.0))
+    math.Mat4.orthographic_rh_no(-14.0, 14.0, -14.0, 14.0, 0.5, 40.0).mul(view)
+}
+
+priv fn put_mat(mut out: [f32], o: u64, m: math.Mat4) {
+    let cols: [math.Vec4; 4] = [m.x_axis, m.y_axis, m.z_axis, m.w_axis]
+    for i in 0u64..4 {
+        out[o + i * 4] = cols[i].x
+        out[o + i * 4 + 1] = cols[i].y
+        out[o + i * 4 + 2] = cols[i].z
+        out[o + i * 4 + 3] = cols[i].w
+    }
+}
+
+/// A slice of the crimson chamber: enough to exercise every mesh and the atlas.
+priv fn room(mut d: DrawList) {
+    let id = at(0.0, 0.0, 0.0)
+    d.shell(24.0, 0.02, 15.0, 0x4a3524, 0.0, -0.01, 0.0)
+    d.shell(13.4, 0.01, 3.6, 0xc8a020, 0.0, 0.0, 0.0)
+    d.shell(13.0, 0.01, 3.2, 0x8c1a24, 0.0, 0.005, 0.0)
+    d.shell(24.0, 0.02, 15.0, 0x2a1418, 0.0, 4.41, 0.0)
+    d.shell(24.0, 4.4, 0.02, 0x5e0f18, 0.0, 2.2, -7.51)
+    d.shell(0.02, 4.4, 15.0, 0x5e0f18, -12.01, 2.2, 0.0)
+    d.shell(0.02, 4.4, 15.0, 0x5e0f18, 12.01, 2.2, 0.0)
+    d.shell(24.0, 0.14, 0.02, 0xc8a020, 0.0, 1.1, -7.48)
+    d.cube(id, 4.6, 0.12, 1.4, 0x3a2418, 0.0, 0.78, 0.0)
+    d.cube(id, 4.3, 0.7, 1.1, 0x4a2d16, 0.0, 0.38, 0.0)
+    let col = at(-5.0, 0.0, -5.9)
+    d.cyl(col, 0.32, 0.38, 3.8, 0xe8dcc0, at(0.0, 1.9, 0.0))
+    d.cyl(col, 0.44, 0.44, 0.16, 0xd4c8a8, at(0.0, 0.08, 0.0))
+    d.items.push(Inst { mesh: M_DISC.to_u32(), m: math.Transform.from_scale_rotation_translation(math.Vec3.new(1.0, 1.0, 1.0), math.Quat {}, math.Vec3.new(3.0, 0.02, 2.5)), color: 0xff3b3b, alpha: 1.0, unlit: 1.0 })
+    d.cube(id, 1.1, 1.4, 0.06, 0xc8a020, 2.8, 2.2, -7.35)
+    d.items.push(Inst { mesh: M_QUAD.to_u32(), m: math.Transform.from_scale_rotation_translation(math.Vec3.new(0.95, 1.22, 1.0), math.Quat {}, math.Vec3.new(2.8, 2.2, -7.31)), color: 0xffffff, unlit: 1.0, cell: 0.0 })
+}
+
+/// Size of one portrait atlas in bytes (RGBA8).
+pub const ATLAS_W: u32 = 16
+pub const ATLAS_H: u32 = 16
+
+/// Fills the first and vertex count of each mesh, writes the vertices, returns how many.
+pub fn meshes(mut out: [f32], mut ranges: [u32]) -> u32 {
+    for m in 0u64..MESHES {
+        let (first, count) = mesh_range(m)
+        ranges[m * 2] = first
+        ranges[m * 2 + 1] = count
+    }
+    build_meshes(mut out)
+}
+
+pub fn atlas(mut out: [u8]) { portrait(mut out, TRUVAL) }
+
+/// Fills `inst` and `ranges`, writes view-projection then sun matrix (32 floats) to `cam`, returns the instance count.
+pub fn frame(mut g: Gfx, s: Scene, mut inst: [f32], mut ranges: [u32], mut cam: [f32]) -> u32 {
+    g.list.items.clear()
+    room(mut g.list)
+    for b in s.bodies { g.list.avatar(TRUVAL, b.pos.x, b.pos.z, b.yaw + std.f32.PI, s.time, b.speed) }
+    put_mat(mut cam, 0, view_proj(s.camera.eye, s.camera.yaw, s.camera.pitch, s.camera.fov, s.aspect))
+    put_mat(mut cam, 16, sun_proj())
+    g.list.write(mut inst, mut ranges)
+}
+
+/// Screen position of a world point: x and y in 0..1 from the top left. `.None` behind the camera.
+pub fn project(s: Scene, p: math.Vec3) -> Option<(f32, f32)> {
+    let c = view_proj(s.camera.eye, s.camera.yaw, s.camera.pitch, s.camera.fov, s.aspect).mul_vec4(math.Vec4 { x: p.x, y: p.y, z: p.z, w: 1.0 })
+    if c.w <= 0.01 { return .None }
+    .Some((c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5))
+}

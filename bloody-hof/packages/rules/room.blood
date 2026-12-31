@@ -1,0 +1,174 @@
+/// Damage, claims, THE FOOTBALL, KOs, regen and respawn. Time is passed in, never read.
+namespace rules
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Team { Solo, Red, Blue }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Zone { Body, Head, Splash }
+
+pub struct Player {
+    id: u64
+    team: Team
+    pos: P2
+    yaw: f32
+    hp: f32
+    alive: bool
+    gun: u32
+    score: i32
+    kos: u32
+    last_dmg: f64
+    last_melee_hit: f64
+    window_start: f64
+    window_hits: u32
+    strike_ready: f64
+    respawn_at: f64
+    shield_until: f64
+    ai: Option<Bot>
+}
+
+@derive(std.Eq, std.Show)
+pub enum Event { Ko { by: u64, victim: u64, gun: u32, melee: bool }, Won { by: u64, team: Team } }
+
+pub struct Room { arena: Arena, players: Vec<Player>, rng: std.rand.Rng, live: bool, events: Vec<Event> }
+
+pub fn new_room(ai: u64, seed: u64) -> Room {
+    Room { arena: arena(ai), players: [], rng: std.rand.seeded(seed), live: true, events: [] }
+}
+
+pub fn far_spawn(r: Room) -> P2 {
+    let best = r.arena.spawns[0]
+    let best_d: f32 = -1.0
+    for s in r.arena.spawns {
+        let near: f32 = std.f32.MAX
+        for p in r.players { if p.alive { near = near.min(dist(s, p.pos)) } }
+        if near > best_d {
+            best_d = near
+            best = s
+        }
+    }
+    best
+}
+
+pub fn join(mut r: Room, id: u64, team: Team, bot: bool, now: f64) {
+    let pos = far_spawn(r)
+    let ai: Option<Bot> = if bot { .Some(new_bot(mut r.rng)) } else { .None }
+    r.players.push(Player {
+        id, team, pos, yaw: 0.0, hp: 100.0, alive: true, gun: 1, score: 0, kos: 0
+        last_dmg: -99.0, last_melee_hit: -99.0, window_start: 0.0, window_hits: 0
+        strike_ready: 0.0, respawn_at: 0.0, shield_until: now + 1.6, ai
+    })
+}
+
+priv fn hurt(mut r: Room, by: u64, vi: u64, dmg: f32, melee: bool, now: f64) {
+    if by == vi && dmg > 30.0 { return }
+    if !r.players[vi].alive || now < r.players[vi].shield_until { return }
+    r.players[vi].hp -= dmg
+    r.players[vi].last_dmg = now
+    let ai = std.mem.replace(mut r.players[vi].ai, .None)
+    if ai is .Some(b) {
+        on_hurt(mut b, mut r.rng)
+        r.players[vi].ai = .Some(b)
+    }
+    if r.players[vi].hp > 0.0 { return }
+    r.players[vi].alive = false
+    r.players[vi].hp = 0.0
+    r.players[vi].respawn_at = now + 2.4
+    if by == vi { return }
+    r.players[by].score += 100
+    r.players[by].kos += 1
+    let won = r.players[by].gun >= 10
+    if !won { r.players[by].gun += 1 }
+    r.events.push(.Ko { by: r.players[by].id, victim: r.players[vi].id, gun: r.players[by].gun, melee })
+    if won && r.live {
+        r.live = false
+        r.events.push(.Won { by: r.players[by].id, team: r.players[by].team })
+    }
+}
+
+/// Validate and apply one client hit claim. Returns false when it is refused.
+pub fn claim_hit(mut r: Room, by: u64, vi: u64, dmg: f32, zone: Zone, melee: bool, now: f64) -> bool {
+    if !r.live || by == vi || !dmg.is_finite() { return false }
+    if !r.players[by].alive || !r.players[vi].alive || now < r.players[vi].shield_until { return false }
+    if r.players[by].team != .Solo && r.players[by].team == r.players[vi].team { return false }
+    let reach: f32 = if melee { 2.2 } else { 24.0 }
+    if dist(r.players[by].pos, r.players[vi].pos) > reach { return false }
+    if melee {
+        if now - r.players[by].last_melee_hit < 0.9 { return false }
+        r.players[by].last_melee_hit = now
+    }
+    if now - r.players[by].window_start > 0.1 {
+        r.players[by].window_start = now
+        r.players[by].window_hits = 0
+    }
+    r.players[by].window_hits += 1
+    if r.players[by].window_hits > 12 { return false }
+    r.players[by].score += if zone == .Head { 15 } else { 10 }
+    let cap: f32 = if melee { if zone == .Head { 110.0 } else { 55.0 } } else { gun(r.players[by].gun).head + 5.0 }
+    hurt(mut r, by, vi, dmg.max(0.0).min(cap), melee, now)
+    true
+}
+
+pub fn strike(mut r: Room, by: u64, at: P2, now: f64) -> bool {
+    if !r.live || !r.players[by].alive || r.players[by].gun < 10 || now < r.players[by].strike_ready { return false }
+    r.players[by].strike_ready = now + 4.0
+    let c = clamp_bounds(at, 0.5, r.arena.bounds)
+    let team = r.players[by].team
+    for vi in 0..r.players.len() {
+        let mate = vi != by && team != .Solo && r.players[vi].team == team
+        if r.players[vi].alive && !mate && dist(r.players[vi].pos, c) <= 3.4 {
+            hurt(mut r, by, vi, if vi == by { 30.0 } else { 1000.0 }, false, now)
+        }
+    }
+    true
+}
+
+pub fn tick(mut r: Room, now: f64, dt: f32) {
+    if !r.live { return }
+    for i in 0..r.players.len() {
+        if r.players[i].alive {
+            if now - r.players[i].last_dmg > 4.0 { r.players[i].hp = (r.players[i].hp + 20.0 * dt).min(100.0) }
+        } else if now >= r.players[i].respawn_at {
+            let s = far_spawn(r)
+            r.players[i].pos = s
+            r.players[i].hp = 100.0
+            r.players[i].alive = true
+            r.players[i].shield_until = now + 1.6
+            if r.players[i].ai.is_some() { r.players[i].ai = .Some(new_bot(mut r.rng)) }
+        }
+    }
+    for i in 0..r.players.len() {
+        if !r.players[i].alive { continue }
+        let taken = std.mem.replace(mut r.players[i].ai, .None)
+        let .Some(b) = taken else { continue }
+        let seen: Vec<Seen> = []
+        for j in 0..r.players.len() {
+            let foe = i != j && (r.players[i].team == .Solo || r.players[i].team != r.players[j].team)
+            if foe { seen.push(Seen { slot: j, pos: r.players[j].pos, alive: r.players[j].alive, shielded: now < r.players[j].shield_until }) }
+        }
+        let act = think(mut b, mut r.players[i].pos, mut r.players[i].yaw, r.players[i].hp, dt, r.arena, seen, mut r.rng)
+        r.players[i].ai = .Some(b)
+        if act is .Fire { slot, .. } {
+            let d = dist(r.players[i].pos, r.players[slot].pos)
+            let p: f64 = if d < 6.0 { 0.16 } else if d < 12.0 { 0.10 } else { 0.05 }
+            if chance(mut r.rng, p) {
+                let g = gun(std.num.min(r.players[i].gun, 9))
+                let dmg = if chance(mut r.rng, 0.12) { g.head } else { g.dmg }
+                hurt(mut r, i, slot, dmg, false, now)
+            }
+        }
+    }
+}
+
+/// Probe-only: eight bots fight for `ticks` steps; every event and position is folded.
+@overflow(wrap)
+pub fn battle(seed: u64, ticks: u64) -> u64 {
+    let r = new_room(seed % 6, seed)
+    for i in 0..8 { join(mut r, i, .Solo, true, 0.0) }
+    let h: u64 = 14695981039346656037
+    for t in 0..ticks {
+        tick(mut r, t.to_f64() * 0.083, 0.083)
+        for p in r.players { h = (h ^ p.pos.x.to_bits().to_u64() ^ p.hp.to_bits().to_u64()) * 1099511628211 }
+    }
+    h ^ r.events.len()
+}

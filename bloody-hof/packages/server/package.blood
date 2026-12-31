@@ -1,0 +1,10 @@
+/// Static files and WebSocket on one port, around `sim`.
+Package {
+    name: "server"
+    entry: "server.main"
+    deps: [
+        Dep { name: "protocol", caps: [] }
+        Dep { name: "sim", caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

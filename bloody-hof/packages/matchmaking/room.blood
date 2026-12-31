@@ -1,0 +1,173 @@
+/// One room's seats and round clock. Pure: time comes in, effects go out.
+namespace matchmaking
+
+pub const LOBBY_MS: u64 = 8_000
+pub const LIVE_MS: u64 = 240_000
+pub const ENDED_MS: u64 = 15_000
+pub const EMPTY_MS: u64 = 30_000
+pub const COSTUMES: u64 = 8
+pub const TEAM_CAP: u64 = 4
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Mode { Ffa, Teams }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Team { Solo, Red, Blue }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Phase {
+    Lobby { until: u64 },
+    Live { until: u64 },
+    Ended { until: u64 },
+}
+
+/// Who may sit here. Fixed when the room is created.
+@derive(Copy, Eq, Hash, Show)
+pub struct Rules { pub mode: Mode, pub size: u64, pub fill: bool }
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Seat { pub id: u64, pub bot: bool, pub costume: u8, pub variant: u8, pub team: Team }
+
+@derive(Copy, Eq, Show)
+pub enum RoomEffect {
+    Seated(Seat),
+    Unseated { id: u64 },
+    WentLive,
+    TimeUp,
+    BackToLobby,
+}
+
+@derive(Eq, Hash)
+pub struct Room {
+    pub rules: Rules,
+    pub seats: Vec<Seat>,
+    pub phase: Phase,
+    /// `.Some(t)`: no human since `t`.
+    pub empty_since: Option<u64>,
+    pub next_bot: u64,
+    pub joins: u64,
+}
+
+pub fn Room.new(rules: Rules, now: u64) -> Room {
+    Room { rules: rules, seats: [], phase: .Lobby(now + LOBBY_MS), empty_since: .Some(now), next_bot: 0, joins: 0 }
+}
+
+pub fn Room.humans(r: Room) -> u64 { r.seats.count { s => !s.bot } }
+pub fn Room.on_team(r: Room, t: Team) -> u64 { r.seats.count { s => s.team == t } }
+pub fn Room.humans_on(r: Room, t: Team) -> u64 { r.seats.count { s => s.team == t && !s.bot } }
+pub fn Room.has_chair(r: Room) -> bool { r.humans() < r.rules.size }
+pub fn Room.is_live(r: Room) -> bool { r.phase is .Live(_) }
+pub fn Room.team_target(r: Room) -> u64 { std.num.min(r.rules.size / 2, TEAM_CAP) }
+
+/// Fewer humans, then fewer seats, then alternate.
+priv fn Room.pick_team(mut r: Room) -> Team {
+    r.joins += 1
+    if r.rules.mode == .Ffa { return .Solo }
+    let rh = r.humans_on(.Red)
+    let bh = r.humans_on(.Blue)
+    if rh != bh { return if rh < bh { Team.Red } else { Team.Blue } }
+    let rt = r.on_team(.Red)
+    let bt = r.on_team(.Blue)
+    if rt != bt { return if rt < bt { Team.Red } else { Team.Blue } }
+    if r.joins % 2 == 0 { .Red } else { .Blue }
+}
+
+/// Lowest variant 0..3 nobody in this costume wears; 3 when all are taken.
+priv fn Room.free_variant(r: Room, costume: u8) -> u8 {
+    for v: u8 in 0..3 {
+        if !r.seats.any({ s => s.costume == costume && s.variant == v }) { return v }
+    }
+    3
+}
+
+priv fn Room.unseat_at(mut r: Room, i: u64, mut out: Vec<RoomEffect>) {
+    out.push(.Unseated(r.seats[i].id))
+    let _ = r.seats.remove(i) catch { NotFound {} => return }
+}
+
+priv fn Room.add_bot(mut r: Room, team: Team, mut out: Vec<RoomEffect>) {
+    let costume = (r.next_bot % COSTUMES).to_u8()
+    r.next_bot += 1
+    // Bot ids are odd, player ids even, so the two never meet.
+    let s = Seat { id: r.next_bot * 2 + 1, bot: true, costume: costume, variant: r.free_variant(costume), team: team }
+    r.seats.push(s)
+    out.push(.Seated(s))
+}
+
+/// The caller checks `has_chair` first.
+pub fn Room.join(mut r: Room, id: u64, costume: u8, now: u64, mut out: Vec<RoomEffect>) {
+    // An empty lobby's clock restarts for whoever walks in.
+    if r.empty_since is .Some(_) && r.phase is .Lobby(_) { r.phase = .Lobby(now + LOBBY_MS) }
+    let team = r.pick_team()
+    // Ended rooms still hold bots, so a chair is freed there too.
+    if !(r.phase is .Lobby(_)) {
+        let same = r.seats.find_index { s => s.bot && s.team == team }
+        let at = if same is .Some(_) { same } else { r.seats.find_index { s => s.bot } }
+        if at is .Some(i) { r.unseat_at(i, mut out) }
+    }
+    let s = Seat { id: id, bot: false, costume: costume, variant: r.free_variant(costume), team: team }
+    r.seats.push(s)
+    r.empty_since = .None
+    out.push(.Seated(s))
+}
+
+pub fn Room.leave(mut r: Room, id: u64, now: u64, mut out: Vec<RoomEffect>) {
+    let .Some(i) = r.seats.find_index({ s => s.id == id && !s.bot }) else { return }
+    let team = r.seats[i].team
+    r.unseat_at(i, mut out)
+    if r.humans() == 0 { r.empty_since = .Some(now) }
+    if r.rules.mode == .Teams && r.rules.fill && r.is_live() && r.on_team(team) < r.team_target() {
+        r.add_bot(team, mut out)
+    }
+}
+
+priv fn Room.go_live(mut r: Room, now: u64, mut out: Vec<RoomEffect>) {
+    if r.rules.fill {
+        if r.rules.mode == .Teams {
+            let want = r.team_target()
+            while r.on_team(.Red) < want || r.on_team(.Blue) < want {
+                let t = if r.on_team(.Red) <= r.on_team(.Blue) { Team.Red } else { Team.Blue }
+                r.add_bot(t, mut out)
+            }
+        } else {
+            while r.seats.len() < r.rules.size { r.add_bot(.Solo, mut out) }
+        }
+    }
+    r.phase = .Live(now + LIVE_MS)
+    out.push(.WentLive)
+}
+
+/// A level-10 KO. Counts once, and only in a live round.
+pub fn Room.won(mut r: Room, now: u64) -> bool {
+    if !r.is_live() { return false }
+    r.phase = .Ended(now + ENDED_MS)
+    true
+}
+
+pub fn Room.tick(mut r: Room, now: u64, mut out: Vec<RoomEffect>) {
+    match r.phase {
+        .Lobby(until) => {
+            let h = r.humans()
+            let ready = if r.rules.fill { h >= 1 && now >= until } else { h >= 2 }
+            if ready { r.go_live(now, mut out) }
+        },
+        .Live(until) => {
+            if now >= until {
+                r.phase = .Ended(now + ENDED_MS)
+                out.push(.TimeUp)
+            }
+        },
+        .Ended(until) => {
+            if now >= until {
+                for s in r.seats { if s.bot { out.push(.Unseated(s.id)) } }
+                r.seats.retain { s => !s.bot }
+                r.phase = .Lobby(now + LOBBY_MS)
+                out.push(.BackToLobby)
+            }
+        },
+    }
+}
+
+pub fn Room.expired(r: Room, now: u64) -> bool {
+    if r.empty_since is .Some(t) { now >= t + EMPTY_MS } else { false }
+}

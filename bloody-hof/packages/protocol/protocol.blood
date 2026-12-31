@@ -1,0 +1,112 @@
+/// Wire protocol: JSON over WebSocket.
+namespace protocol
+
+/// A point or direction. On the wire it is `[x,y,z]`.
+@derive(Copy, std.Eq, std.Show)
+pub struct Vec3 { pub x: f32, pub y: f32, pub z: f32 }
+
+impl std.Json for Vec3 {
+    fn to_json(v: Self, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "[")
+        std.json.put_f32(mut out, mut at, v.x)
+        std.json.put(mut out, mut at, ",")
+        std.json.put_f32(mut out, mut at, v.y)
+        std.json.put(mut out, mut at, ",")
+        std.json.put_f32(mut out, mut at, v.z)
+        std.json.put(mut out, mut at, "]")
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let xs: Vec<f32> = std.Json.from_json_at(bytes, mut at, depth)?
+        if xs.len() != 3 { fail std.json.Bad { at, expected: "[x,y,z]", found: .Other } }
+        Vec3 { x: xs[0], y: xs[1], z: xs[2] }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "[x,y,z]", found: .Missing } }
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "t", rename_all: "lowercase")
+pub enum ClientMsg {
+    Join {
+        name: str,
+        handle: Option<str> = .None,
+        @std.Json(rename: "char") char_id: str,
+        mode: str = "ffa",
+        bots: u8 = 7,
+        size: Option<u8> = .None,
+        fill: Option<bool> = .None,
+        code: Option<str> = .None,
+        private: bool = false,
+    },
+    State { pos: Vec3, yaw: f32, pitch: f32, st: u8 = 0 },
+    Fire { o: Vec3, d: Vec3, lvl: u8 },
+    Hit { victim: str, dmg: f32, zone: str, melee: bool = false },
+    Strike { p: Vec3 },
+    Melee { d: Vec3 },
+    Taunt { msg: str },
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct PlayerSnap {
+    pub id: str,
+    pub name: str,
+    @std.Json(omit_empty: true) pub handle: Option<str> = .None,
+    @std.Json(rename: "char") pub char_id: str,
+    pub variant: u8,
+    pub bot: bool,
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub st: u8,
+    pub hp: f32,
+    pub alive: bool,
+    pub gun: u8,
+    pub score: i32,
+    pub kos: u32,
+    @std.Json(omit_empty: true) pub team: Option<str> = .None,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Standing {
+    pub id: str,
+    pub name: str,
+    @std.Json(omit_empty: true) pub handle: Option<str> = .None,
+    pub kos: u32,
+    pub lvl: u8,
+    pub score: i32,
+    @std.Json(omit_empty: true) pub team: Option<str> = .None,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "t", rename_all: "lowercase")
+pub enum ServerMsg {
+    Welcome {
+        id: str,
+        room: str,
+        arena: str,
+        live: bool,
+        mode: str,
+        size: u8,
+        fill: bool,
+        @std.Json(omit_empty: true) team: Option<str> = .None,
+    },
+    Start,
+    Snap { players: Vec<PlayerSnap>, time: f32 },
+    Fire { id: str, o: Vec3, d: Vec3, lvl: u8 },
+    Ko {
+        id: str,
+        victim: str,
+        gun: u8,
+        @std.Json(omit_empty: true) team: Option<str> = .None,
+        @std.Json(omit_empty: true) melee: Option<bool> = .None,
+    },
+    Strike { id: str, p: Vec3 },
+    Melee { id: str, d: Vec3 },
+    Taunt { id: str, msg: str },
+    End {
+        winner: str,
+        @std.Json(rename: "winnerName") winner_name: str,
+        @std.Json(rename: "winnerTeam", omit_empty: true) winner_team: Option<str> = .None,
+        standings: Vec<Standing>,
+    },
+}

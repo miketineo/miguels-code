@@ -1,0 +1,51 @@
+namespace client
+
+fn run(mut p: Player, inp: Input, n: u64) {
+    let cs = egg()
+    for _ in 0..n { step(mut p, inp, 1.0 / 60.0, cs, .Ellipse { a: 13.0, b: 9.0 }) }
+}
+
+test "walking forward reaches 5.4 m/s and sprint 7.2" {
+    let p = Player { x: 0.0, z: 5.8 }
+    run(mut p, Input { keys: KEY_BACK }, 20)
+    let v = std.f64.sqrt(p.vx * p.vx + p.vz * p.vz)
+    assert v > 5.2 && v <= 5.4
+    let s = Player { x: 5.0, z: 7.0 }
+    run(mut s, Input { keys: KEY_FWD | KEY_SPRINT }, 30)
+    assert s.vz < -7.0
+    assert s.stamina < 86.0
+}
+
+test "the desk stops the player at its edge plus the radius" {
+    let p = Player { x: 0.0, z: -0.5 }
+    run(mut p, Input { keys: KEY_FWD }, 120)
+    assert std.f64.abs(p.z - (-1.38)) < 0.000001
+}
+
+test "jump peaks near 0.92 m and lands" {
+    let p = Player { x: 0.0, z: 5.8 }
+    run(mut p, Input { keys: KEY_JUMP }, 1)
+    run(mut p, Input {}, 21)
+    assert p.y > 0.88 && p.y < 0.97
+    run(mut p, Input {}, 40)
+    assert p.grounded
+}
+
+test "dash spends one charge and prone locks movement" {
+    let p = Player { x: 0.0, z: 7.0 }
+    run(mut p, Input { edges: EV_DASH }, 1)
+    assert p.dash == 1
+    let q = Player { x: 0.0, z: 7.0 }
+    run(mut q, Input { edges: EV_PRONE, keys: KEY_LEFT }, 1)
+    assert q.st == 2
+    assert q.x == 0.0
+}
+
+test "interpolation is 120 ms late and wraps yaw" {
+    let b: Vec<Sample> = []
+    push_sample(mut b, Sample { t: 1.0, x: 0.0, y: 0.0, z: 0.0, yaw: 3.1, pitch: 0.0 })
+    push_sample(mut b, Sample { t: 1.1, x: 1.0, y: 0.0, z: 0.0, yaw: -3.1, pitch: 0.0 })
+    let .Some(s) = sample_at(b, 1.17) else { assert false; return }
+    assert std.f64.abs(s.x - 0.5) < 0.0001
+    assert s.yaw > 3.1
+}

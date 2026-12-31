@@ -1,0 +1,84 @@
+/// Instance list. Layout per instance (20 f32, 80 bytes):
+/// 0..11 affine columns x y z t (3 each), 12..15 linear rgba, 16 taper, 17 unlit, 18 atlas cell (-1 none), 19 casts shadow.
+namespace gfx
+
+pub const INST_FLOATS: u64 = 20
+
+@derive(Copy)
+pub struct Inst { mesh: u32, m: math.Transform, color: u32, alpha: f32 = 1.0, taper: f32 = 1.0, unlit: f32 = 0.0, cell: f32 = -1.0, cast: f32 = 1.0 }
+
+pub struct DrawList { items: Vec<Inst> }
+
+pub fn DrawList.new() -> DrawList { DrawList { items: [] } }
+
+/// sRGB byte to linear, the conversion three.js does for hex colours.
+pub fn srgb(b: u32) -> f32 {
+    let c = b.to_f32() / 255.0
+    if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+/// Translation * rotate(x, y, z order) * scale.
+pub fn trs(p: math.Vec3, r: math.Vec3, s: math.Vec3) -> math.Transform {
+    let q = math.Quat.from_rotation_x(r.x).mul(math.Quat.from_rotation_y(r.y)).mul(math.Quat.from_rotation_z(r.z))
+    math.Transform.from_scale_rotation_translation(s, q, p)
+}
+
+pub fn at(x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_translation(math.Vec3.new(x, y, z)) }
+
+/// three.js BoxGeometry(w, h, d) at (x, y, z) under `parent`.
+pub fn DrawList.cube(mut d: DrawList, parent: math.Transform, w: f32, h: f32, dp: f32, color: u32, x: f32, y: f32, z: f32) {
+    let s = math.Transform { x_axis: math.Vec3.new(w, 0.0, 0.0), y_axis: math.Vec3.new(0.0, h, 0.0), z_axis: math.Vec3.new(0.0, 0.0, dp), translation: math.Vec3.new(x, y, z) }
+    d.items.push(Inst { mesh: M_BOX.to_u32(), m: parent.mul(s), color })
+}
+
+/// A box of the room shell: lit, but casts no shadow.
+pub fn DrawList.shell(mut d: DrawList, w: f32, h: f32, dp: f32, color: u32, x: f32, y: f32, z: f32) {
+    let m = math.Transform { x_axis: math.Vec3.new(w, 0.0, 0.0), y_axis: math.Vec3.new(0.0, h, 0.0), z_axis: math.Vec3.new(0.0, 0.0, dp), translation: math.Vec3.new(x, y, z) }
+    d.items.push(Inst { mesh: M_BOX.to_u32(), m, color, cast: 0.0 })
+}
+
+/// three.js CylinderGeometry(rt, rb, h) along `local`'s y axis.
+pub fn DrawList.cyl(mut d: DrawList, parent: math.Transform, rt: f32, rb: f32, h: f32, color: u32, local: math.Transform) {
+    let r = std.f32.max(rb, 0.0001)
+    let s = math.Transform.from_scale(math.Vec3.new(r, h, r))
+    d.items.push(Inst { mesh: M_CYL.to_u32(), m: parent.mul(local).mul(s), color, taper: rt / r })
+}
+
+/// Groups by mesh and writes the instances; `ranges` gets (first instance, count) per mesh.
+/// Returns the instance count, clipped to what `out` can hold.
+pub fn DrawList.write(d: DrawList, mut out: [f32], mut ranges: [u32]) -> u32 {
+    let cap = out.len() / INST_FLOATS
+    let n: u64 = 0
+    for mesh in 0u64..MESHES {
+        let first = n
+        for it in d.items {
+            if it.mesh.to_u64() == mesh && n < cap {
+                let o = n * INST_FLOATS
+                out[o] = it.m.x_axis.x
+                out[o + 1] = it.m.x_axis.y
+                out[o + 2] = it.m.x_axis.z
+                out[o + 3] = it.m.y_axis.x
+                out[o + 4] = it.m.y_axis.y
+                out[o + 5] = it.m.y_axis.z
+                out[o + 6] = it.m.z_axis.x
+                out[o + 7] = it.m.z_axis.y
+                out[o + 8] = it.m.z_axis.z
+                out[o + 9] = it.m.translation.x
+                out[o + 10] = it.m.translation.y
+                out[o + 11] = it.m.translation.z
+                out[o + 12] = srgb((it.color >> 16) & 255)
+                out[o + 13] = srgb((it.color >> 8) & 255)
+                out[o + 14] = srgb(it.color & 255)
+                out[o + 15] = it.alpha
+                out[o + 16] = it.taper
+                out[o + 17] = it.unlit
+                out[o + 18] = it.cell
+                out[o + 19] = it.cast
+                n += 1
+            }
+        }
+        ranges[mesh * 2] = first.to_u32()
+        ranges[mesh * 2 + 1] = (n - first).to_u32()
+    }
+    n.to_u32()
+}

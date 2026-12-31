@@ -1,0 +1,92 @@
+namespace matchmaking.tests
+
+/// The real `Room`, with ids and time renumbered after each step so the state space is finite.
+@derive(Copy)
+struct RoomModel { rules: matchmaking.Rules, evict: bool = true }
+
+@derive(Copy, Eq, Show)
+enum RoomAct { Join, Leave { nth: u64 }, Deadline, Won }
+
+fn renumber(mut r: matchmaking.Room, now: u64) {
+    for i in 0..r.seats.len() {
+        let s = r.seats[i]
+        r.seats[i] = matchmaking.Seat { id: if s.bot { i * 2 + 1 } else { i * 2 }, costume: 0, variant: 0, ..s }
+    }
+    r.next_bot = 0
+    r.joins = r.joins % 2
+    r.phase = match r.phase {
+        .Lobby(u) => matchmaking.Phase.Lobby(if u > now { u - now } else { 0 }),
+        .Live(u) => matchmaking.Phase.Live(u - now),
+        .Ended(u) => matchmaking.Phase.Ended(u - now),
+    }
+    if r.empty_since is .Some(_) { r.empty_since = .Some(0) }
+}
+
+impl verify.Named<RoomAct> for RoomModel {
+    fn action_name(_m: Self, a: RoomAct) -> str { std.text.show(a) }
+}
+
+impl verify.Model<matchmaking.Room, RoomAct> for RoomModel {
+    fn init(m: Self, mut out: Vec<matchmaking.Room>) { out.push(matchmaking.Room.new(m.rules, 0)) }
+    fn actions(_m: Self, r: matchmaking.Room, mut out: Vec<RoomAct>) {
+        if r.has_chair() { out.push(.Join) }
+        for i in 0..r.seats.len() { if !r.seats[i].bot { out.push(.Leave(i)) } }
+        out.push(.Deadline)
+        if r.is_live() { out.push(.Won) }
+    }
+    fn step(m: Self, r: matchmaking.Room, a: RoomAct) -> Option<matchmaking.Room> {
+        let next = r.clone()
+        let fx: Vec<matchmaking.RoomEffect> = []
+        let now: u64 = 0
+        match a {
+            .Join => {
+                if m.evict { next.join(1_000, 0, now, mut fx) }
+                else { next.seats.push(matchmaking.Seat { id: 1_000, bot: false, costume: 0, variant: 0, team: .Red }) }
+            },
+            .Leave(nth) => { next.leave(r.seats[nth].id, now, mut fx) },
+            .Won => { let _ = next.won(now) },
+            .Deadline => {
+                now = match r.phase { .Lobby(u) => u, .Live(u) => u, .Ended(u) => u }
+                next.tick(now, mut fx)
+            },
+        }
+        renumber(mut next, now)
+        .Some(move next)
+    }
+    fn check(_m: Self, r: matchmaking.Room, mut broken: Vec<verify.FailureId>) {
+        if r.seats.len() > r.rules.size { broken.push(verify.FailureId.invariant("room", .Custom("overfull"))) }
+        if r.rules.mode == .Teams {
+            let cap = (r.rules.size + 1) / 2
+            if r.humans_on(.Red) > cap || r.humans_on(.Blue) > cap {
+                broken.push(verify.FailureId.invariant("room", .Custom("lopsided")))
+            }
+            let low = std.num.min(r.on_team(.Red), r.on_team(.Blue))
+            if r.is_live() && r.rules.fill && low < r.team_target() {
+                broken.push(verify.FailureId.invariant("room", .Custom("short team")))
+            }
+        }
+    }
+}
+
+fn model(mode: matchmaking.Mode, size: u64, fill: bool) -> RoomModel {
+    RoomModel { rules: matchmaking.Rules { mode: mode, size: size, fill: fill } }
+}
+
+test "every reachable room is sound" {
+    for size in 2..=8 {
+        for fill in [true, false] {
+            for mode in [matchmaking.Mode.Ffa, matchmaking.Mode.Teams] {
+                let sp = verify.spec<RoomModel, matchmaking.Room, RoomAct>(model(mode, size, fill))
+                let g = sp.explore(.{ name: "room" })
+                assert g.states_len() > 1
+            }
+        }
+    }
+}
+
+test "the model catches a join that skips balancing and eviction" {
+    let bad = RoomModel { evict: false, ..model(.Teams, 4, true) }
+    let sp = verify.spec<RoomModel, matchmaking.Room, RoomAct>(move bad)
+    let got = sp.try_explore(.{ name: "room" })
+    verify.breaks("no eviction", got.verdict, .{}).assert_caught()
+}

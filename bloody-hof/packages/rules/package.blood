@@ -1,0 +1,7 @@
+/// Guns, arenas, geometry, combat and bots. Pure: used by the server and by the wasm client.
+Package {
+    name: "rules"
+    caps: []
+    test_caps: []
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

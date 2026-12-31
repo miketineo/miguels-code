@@ -1,0 +1,134 @@
+/// 2D collision and line of sight on the XZ plane, in metres.
+namespace rules
+
+@derive(Copy, std.Eq, std.Show)
+pub struct P2 { x: f32, z: f32 }
+
+@derive(Copy)
+pub enum Bounds {
+    Ellipse { a: f32, b: f32, height: f32 },
+    Rect { hx: f32, hz: f32, height: f32 },
+}
+
+@derive(Copy)
+pub enum Collider {
+    Aabb { min_x: f32, max_x: f32, min_z: f32, max_z: f32 },
+    Circle { x: f32, z: f32, r: f32 },
+}
+
+pub struct Arena { bounds: Bounds, spawns: Vec<P2>, waypoints: Vec<P2>, colliders: Vec<Collider> }
+
+pub fn dist(a: P2, b: P2) -> f32 {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    (dx * dx + dz * dz).sqrt()
+}
+
+pub fn clamp_bounds(p: P2, r: f32, b: Bounds) -> P2 {
+    match b {
+        .Rect { hx, hz, .. } => P2 { x: p.x.max(r - hx).min(hx - r), z: p.z.max(r - hz).min(hz - r) },
+        .Ellipse { a, b: bb, .. } => {
+            let ax = a - r
+            let bz = bb - r
+            let n = p.x * p.x / (ax * ax) + p.z * p.z / (bz * bz)
+            if n <= 1.0 { p } else {
+                let s = 1.0 / n.sqrt()
+                P2 { x: p.x * s, z: p.z * s }
+            }
+        }
+    }
+}
+
+priv fn push_one(p: P2, r: f32, c: Collider) -> Option<P2> {
+    match c {
+        .Aabb { min_x, max_x, min_z, max_z } => {
+            let dx = p.x - p.x.max(min_x).min(max_x)
+            let dz = p.z - p.z.max(min_z).min(max_z)
+            let d2 = dx * dx + dz * dz
+            if d2 >= r * r { return .None }
+            if d2 > 0.00000001 {
+                let d = d2.sqrt()
+                let k = (r - d) / d
+                return .Some(P2 { x: p.x + dx * k, z: p.z + dz * k })
+            }
+            let l = p.x - min_x
+            let rr = max_x - p.x
+            let t = p.z - min_z
+            let bb = max_z - p.z
+            let m = l.min(rr).min(t).min(bb)
+            if m == l { .Some(P2 { x: min_x - r, z: p.z }) }
+            else if m == rr { .Some(P2 { x: max_x + r, z: p.z }) }
+            else if m == t { .Some(P2 { x: p.x, z: min_z - r }) }
+            else { .Some(P2 { x: p.x, z: max_z + r }) }
+        }
+        .Circle { x, z, r: cr } => {
+            let dx = p.x - x
+            let dz = p.z - z
+            let sum = r + cr
+            let d2 = dx * dx + dz * dz
+            if d2 >= sum * sum || d2 <= 0.00000001 { return .None }
+            let d = d2.sqrt()
+            let k = (sum - d) / d
+            .Some(P2 { x: p.x + dx * k, z: p.z + dz * k })
+        }
+    }
+}
+
+/// Push a circle out of every collider, at most three passes.
+pub fn resolve(start: P2, r: f32, cs: [Collider]) -> P2 {
+    let p = start
+    for _ in 0..3 {
+        let moved = false
+        for c in cs {
+            if push_one(p, r, c) is .Some(q) {
+                p = q
+                moved = true
+            }
+        }
+        if !moved { break }
+    }
+    p
+}
+
+priv fn seg_hits(a: P2, b: P2, c: Collider) -> bool {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    match c {
+        .Aabb { min_x, max_x, min_z, max_z } => {
+            let lo: f32 = 0.0
+            let hi: f32 = 1.0
+            let axes = [(a.x, dx, min_x, max_x), (a.z, dz, min_z, max_z)]
+            for ax in axes {
+                let (p, d, mn, mx) = ax
+                if d.abs() < 0.00000001 {
+                    if p < mn || p > mx { return false }
+                } else {
+                    let t1 = (mn - p) / d
+                    let t2 = (mx - p) / d
+                    lo = lo.max(t1.min(t2))
+                    hi = hi.min(t1.max(t2))
+                    if lo > hi { return false }
+                }
+            }
+            true
+        }
+        .Circle { x, z, r } => {
+            let fx = a.x - x
+            let fz = a.z - z
+            let qa = dx * dx + dz * dz
+            if qa < 0.000000001 { return false }
+            let qb = 2.0 * (fx * dx + fz * dz)
+            let qc = fx * fx + fz * fz - r * r
+            if qc < 0.0 { return true }
+            let disc = qb * qb - 4.0 * qa * qc
+            if disc < 0.0 { return false }
+            let t = (0.0 - qb - disc.sqrt()) / (2.0 * qa)
+            t >= 0.0 && t <= 1.0
+        }
+    }
+}
+
+pub fn los(a: P2, b: P2, cs: [Collider]) -> bool {
+    for c in cs { if seg_hits(a, b, c) { return false } }
+    true
+}

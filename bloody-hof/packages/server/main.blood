@@ -1,0 +1,128 @@
+/// Static files and WebSocket on one port.
+///
+/// The main thread runs the HTTP reactor. One forked game task owns every WebSocket, room and
+/// player, so game state needs no locks. Upgraded sockets cross over through a `Channel`.
+namespace server
+
+pub const DEFAULT_PORT: u16 = 8787
+pub const TICK_NS: u64 = 83_000_000
+pub const MAX_MESSAGE: u64 = 65_536
+pub const RATE_PER_SEC: f64 = 60.0
+pub const BURST: f64 = 120.0
+pub const JOIN_NS: u64 = 10_000_000_000
+pub const PING_NS: u64 = 30_000_000_000
+pub const IDLE_NS: u64 = 120_000_000_000
+/// A client this far behind misses broadcasts until it drains.
+pub const SLOW_BYTES: u64 = 262_144
+pub const WAKE_TOKEN: u64 = 0
+
+pub const ROUTE_WS: u32 = 1
+pub const ROUTE_HEALTH: u32 = 2
+pub const ROUTE_METRICS: u32 = 3
+pub const ROUTE_FILE: u32 = 4
+pub const ROUTE_INDEX: u32 = 5
+
+/// An upgraded socket on its way to the game task, with any bytes that followed the request.
+pub struct Incoming { fd: i32, rx: std.bytes.Bytes }
+
+layer Site(
+    inbox: view std.sync.Channel<Incoming>,
+    waker: view std.sys.Waker,
+    metrics: view std.sync.Mutex<str>,
+    root: str,
+): http.Exchange needs { std.sys.Fs, std.sys.Net } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/ws", ROUTE_WS, http.RoutePolicy { route_kind: .Upgrade })?
+        b.add(.Get, "/health", ROUTE_HEALTH)?
+        b.add(.Get, "/metrics", ROUTE_METRICS)?
+        b.add(.Get, "/", ROUTE_INDEX)?
+        b.add(.Get, "/*path", ROUTE_FILE)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        match meta.route_id {
+            ROUTE_WS => {
+                let key = req.header("Sec-WebSocket-Key") ?? ""
+                let accept = http.websocket_accept_key(key)
+                if accept.len() == 0 { return .Reply(http.Response.text(400, "expected a WebSocket\n")) }
+                let head = http.ResponseHead.new(101)
+                head.headers.set("Connection", "Upgrade") ?? ()
+                head.headers.set("Upgrade", "websocket") ?? ()
+                head.headers.set("Sec-WebSocket-Accept", accept) ?? ()
+                .Upgrade { head: move head }
+            },
+            ROUTE_HEALTH => .Reply(http.Response.text(200, "ok\n")),
+            ROUTE_METRICS => {
+                let text = metrics.with { mut m => m.clone() }
+                .Reply(http.Response.text(200, move text).with_content_type("text/plain; version=0.0.4"))
+            },
+            ROUTE_FILE | ROUTE_INDEX => {
+                let path = std.bytes.to_str(req.path()) ?? "/"
+                .Reply(http.serve_file(std.path.OsPath.from_str(root), path, req))
+            },
+            _ => .Reply(http.Response.status(req.match_status)),
+        }
+    }
+
+    fn on_upgrade(_meta: http.RequestMeta, _flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+        let (fd, rx) = http.DetachedConn.into_fd(move detached)
+        let item = Incoming { fd: std.os.into_raw(move fd), rx: move rx }
+        match inbox.try_send(move item) {
+            .Ok(_) => waker.wake(),
+            .Err(.Full { item }) => close_raw(item.fd),
+            .Err(.Closed { item }) => close_raw(item.fd),
+        }
+        .None
+    }
+}
+
+/// Serves until a stop signal, or until the game task shuts the server down.
+fn serve_site(
+    move server: http.BoundServer,
+    inbox: std.sync.Channel<Incoming>,
+    wakers: std.sync.Channel<std.sys.Waker>,
+    metrics: std.sync.Mutex<str>,
+    root: str,
+) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
+    let waker = wakers.recv() catch {
+        std.sync.ChannelClosed { .. } => {
+            server.close()
+            fail std.sys.io(.Invalid, "the game task did not start")
+        },
+    }
+    defer waker.release()
+    let signals = std.sys.Signals.open([.Int, .Term]) catch { e => { server.close(); fail e } }
+    defer signals.close() ?? ()
+    provide { http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None, Site(inbox, waker, metrics, root) } {
+        server.run_on_signals(signals)?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    let inbox: std.sync.Channel<Incoming> = std.sync.Channel.new(256)
+    defer std.sync.Channel.release(move inbox)
+    let wakers: std.sync.Channel<std.sys.Waker> = std.sync.Channel.new(1)
+    defer std.sync.Channel.close_drain(move wakers) { move w => w.release() }
+    let metrics = std.sync.Mutex.new("")
+    defer { let _ = std.sync.Mutex.into_inner(move metrics) }
+    let stop = std.sync.Atomic.new(false)
+
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let port = try { (std.num.parse_u64(std.sys.Env.var("PORT") ?? "")?).to_u16() } catch { _ => DEFAULT_PORT }
+        let root = std.sys.Env.var("WEB_ROOT") ?? "dist/web"
+        let (server, handle) = http.BoundServer.bind(http.ServerConfig { port, addr: http.ANY_ADDR })?
+        defer handle.release()
+        std.sys.Stdio.eprintln("listening on ${handle.port()}")
+        scope {
+            let game = fork { run_game(inbox, wakers, metrics, stop, handle)? }
+            defer {
+                stop.store(true, .Release)
+                match game.join() {
+                    .Ok(_) => {},
+                    .Err(e) => std.sys.Stdio.eprintln("game task: $e"),
+                }
+            }
+            serve_site(move server, inbox, wakers, metrics, root)?
+        }
+    }
+}

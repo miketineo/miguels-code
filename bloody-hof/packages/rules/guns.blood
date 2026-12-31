@@ -1,0 +1,37 @@
+/// The gun ladder. Index = level - 1.
+namespace rules
+
+@derive(Copy)
+pub struct Gun {
+    darts: u32
+    fan: f32
+    parallel: f32
+    jitter: f32
+    dmg: f32
+    head: f32
+    interval: f32
+    clip: u32
+    reload: f32
+    speed: f32
+    grav: f32
+    scale: f32
+    splash: f32
+    splash_dmg: f32
+}
+
+pub const GUN_NAMES: [str; 10] = ["FILIBLASTER 3000", "DOUBLE TAP", "SCATTER DOCTRINE", "FILIBUSTER BARREL", "TRIPLE THREAT", "FOAM SWEEPER", "SUPER FOAMER", "DART STORM", "MEGA MALLARD", "THE FOOTBALL"]
+
+pub const GUNS: [Gun; 10] = [
+    Gun { darts: 1, fan: 0.0, parallel: 0.0, jitter: 0.004, dmg: 25.0, head: 40.0, interval: 0.22, clip: 10, reload: 1.4, speed: 34.0, grav: -2.2, scale: 1.0, splash: 0.0, splash_dmg: 0.0 },
+    Gun { darts: 2, fan: 0.0, parallel: 0.07, jitter: 0.005, dmg: 20.0, head: 32.0, interval: 0.26, clip: 12, reload: 1.4, speed: 34.0, grav: -2.2, scale: 1.0, splash: 0.0, splash_dmg: 0.0 },
+    Gun { darts: 6, fan: 0.0, parallel: 0.0, jitter: 0.085, dmg: 9.0, head: 14.0, interval: 0.75, clip: 6, reload: 1.6, speed: 30.0, grav: -2.6, scale: 1.0, splash: 0.0, splash_dmg: 0.0 },
+    Gun { darts: 1, fan: 0.0, parallel: 0.0, jitter: 0.02, dmg: 13.0, head: 20.0, interval: 0.085, clip: 30, reload: 1.8, speed: 36.0, grav: -2.2, scale: 1.0, splash: 0.0, splash_dmg: 0.0 },
+    Gun { darts: 3, fan: 0.05, parallel: 0.0, jitter: 0.006, dmg: 17.0, head: 26.0, interval: 0.34, clip: 12, reload: 1.5, speed: 34.0, grav: -2.2, scale: 1.0, splash: 0.0, splash_dmg: 0.0 },
+    Gun { darts: 5, fan: 0.075, parallel: 0.0, jitter: 0.01, dmg: 11.0, head: 17.0, interval: 0.5, clip: 15, reload: 1.6, speed: 32.0, grav: -2.2, scale: 1.0, splash: 0.0, splash_dmg: 0.0 },
+    Gun { darts: 1, fan: 0.0, parallel: 0.0, jitter: 0.003, dmg: 45.0, head: 60.0, interval: 0.8, clip: 6, reload: 1.9, speed: 24.0, grav: -3.5, scale: 3.0, splash: 1.6, splash_dmg: 30.0 },
+    Gun { darts: 4, fan: 0.04, parallel: 0.05, jitter: 0.02, dmg: 12.0, head: 18.0, interval: 0.14, clip: 24, reload: 1.7, speed: 36.0, grav: -2.2, scale: 1.0, splash: 0.0, splash_dmg: 0.0 },
+    Gun { darts: 1, fan: 0.0, parallel: 0.0, jitter: 0.002, dmg: 55.0, head: 70.0, interval: 0.9, clip: 5, reload: 2.0, speed: 27.0, grav: -6.0, scale: 2.2, splash: 0.0, splash_dmg: 0.0 },
+    Gun { darts: 0, fan: 0.0, parallel: 0.0, jitter: 0.0, dmg: 1000.0, head: 1000.0, interval: 4.0, clip: 999, reload: 0.0, speed: 0.0, grav: 0.0, scale: 1.0, splash: 3.4, splash_dmg: 1000.0 },
+]
+
+pub fn gun(level: u32) -> Gun { GUNS[(std.num.clamp(level, 1, 10) - 1).to_u64()] }

@@ -1,0 +1,217 @@
+/// Bot state machine: Patrol, Hunt, Attack, Cover.
+namespace rules
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Mood { Patrol, Hunt, Attack, Cover }
+
+pub struct Bot {
+    mood: Mood
+    waypoint: Option<u64>
+    reaction: f32
+    fire_t: f32
+    strafe_dir: f32
+    strafe_t: f32
+    last_known: P2
+    cover: Option<P2>
+    skill: f32
+    taunt_t: f32
+    avoid_t: f32
+    avoid_dir: f32
+}
+
+/// What a bot can see of one opponent. `slot` indexes the room's player list.
+@derive(Copy)
+pub struct Seen { slot: u64, pos: P2, alive: bool, shielded: bool }
+
+@derive(Copy)
+pub enum BotAct { Idle, Fire { slot: u64, dx: f32, dy: f32, dz: f32 }, Taunt { line: u64 } }
+
+pub fn new_bot(mut g: std.rand.Rng) -> Bot {
+    Bot {
+        mood: .Patrol, waypoint: .None, reaction: 0.0, fire_t: g.range_f32(0.4, 1.2)
+        strafe_dir: 1.0, strafe_t: 0.0, last_known: P2 { x: 0.0, z: 0.0 }, cover: .None
+        skill: g.range_f32(0.7, 1.1), taunt_t: g.range_f32(10.0, 30.0), avoid_t: 0.0, avoid_dir: 1.0
+    }
+}
+
+pub fn chance(mut g: std.rand.Rng, p: f64) -> bool { g.unit() < p }
+
+pub fn settle(p: P2, a: Arena) -> P2 { clamp_bounds(resolve(p, 0.42, a.colliders), 0.42, a.bounds) }
+
+/// Returns true on arrival (closer than 0.3 m).
+pub fn walk(mut b: Bot, mut pos: P2, mut yaw: f32, to: P2, speed: f32, dt: f32, a: Arena, mut g: std.rand.Rng) -> bool {
+    let d = dist(pos, to)
+    if d < 0.3 { return true }
+    let dx = (to.x - pos.x) / d
+    let dz = (to.z - pos.z) / d
+    if b.avoid_t > 0.0 {
+        b.avoid_t -= dt
+        let ang = std.f32.atan2(dx, dz) + b.avoid_dir * 1.1
+        dx = ang.sin()
+        dz = ang.cos()
+    } else {
+        let ahead = P2 { x: pos.x + dx, z: pos.z + dz }
+        for c in a.colliders {
+            let blocked = match c {
+                .Aabb { min_x, max_x, min_z, max_z } => ahead.x > min_x - 0.4 && ahead.x < max_x + 0.4 && ahead.z > min_z - 0.4 && ahead.z < max_z + 0.4,
+                .Circle { x, z, r } => dist(ahead, P2 { x: x, z: z }) < r + 0.4,
+            }
+            if blocked {
+                b.avoid_t = 0.5
+                b.avoid_dir = if chance(mut g, 0.5) { 1.0 } else { -1.0 }
+                break
+            }
+        }
+    }
+    pos = settle(P2 { x: pos.x + dx * speed * dt, z: pos.z + dz * speed * dt }, a)
+    yaw = std.f32.atan2(0.0 - dx, 0.0 - dz)
+    false
+}
+
+/// Probe-only: walk one bot between random waypoints and fold its path into a checksum.
+@overflow(wrap)
+pub fn digest(seed: u64, ticks: u64) -> u64 {
+    let g = std.rand.seeded(seed)
+    let h: u64 = 14695981039346656037
+    for ai in 0..6 {
+        let a = arena(ai)
+        let b = new_bot(mut g)
+        let pos = a.spawns[0]
+        let yaw: f32 = 0.0
+        let to = a.waypoints[0]
+        for _ in 0..ticks {
+            if walk(mut b, mut pos, mut yaw, to, 2.8, 0.083, a, mut g) { to = a.waypoints[g.below(a.waypoints.len())] }
+            let seen: u64 = if los(pos, to, a.colliders) { 1 } else { 0 }
+            h = (h ^ pos.x.to_bits().to_u64()) * 1099511628211
+            h = (h ^ pos.z.to_bits().to_u64()) * 1099511628211
+            h = (h ^ yaw.to_bits().to_u64() ^ seen) * 1099511628211
+        }
+    }
+    h
+}
+
+/// One 83 ms step. Moves the bot and returns at most one action.
+pub fn think(mut b: Bot, mut pos: P2, mut yaw: f32, hp: f32, dt: f32, a: Arena, others: [Seen], mut g: std.rand.Rng) -> BotAct {
+    let best: Option<Seen> = .None
+    let best_d: f32 = std.f32.MAX
+    let sees = false
+    for o in others {
+        if !o.alive { continue }
+        let d = dist(pos, o.pos)
+        if d < best_d + 0.001 {
+            let v = !o.shielded && los(pos, o.pos, a.colliders)
+            if v || best.is_none() {
+                best = .Some(o)
+                best_d = d
+                sees = v
+            }
+        }
+    }
+    if sees { if best is .Some(t) { b.last_known = t.pos } }
+    match b.mood {
+        .Patrol => {
+            let wp = b.waypoint ?? g.below(a.waypoints.len())
+            b.waypoint = .Some(wp)
+            if walk(mut b, mut pos, mut yaw, a.waypoints[wp], 2.8, dt, a, mut g) { b.waypoint = .None }
+            if sees && best_d < 18.0 {
+                b.mood = .Attack
+                b.reaction = 0.5 / b.skill
+            } else if chance(mut g, 0.002) { b.mood = .Hunt }
+        }
+        .Hunt => {
+            let there = walk(mut b, mut pos, mut yaw, b.last_known, 4.6, dt, a, mut g)
+            if sees && best_d < 16.0 {
+                b.mood = .Attack
+                b.reaction = 0.45 / b.skill
+            } else if there {
+                b.mood = .Patrol
+                b.waypoint = .None
+            }
+        }
+        .Attack => {
+            let .Some(t) = best else {
+                b.mood = .Patrol
+                return .Idle
+            }
+            if !sees {
+                b.mood = .Hunt
+                return .Idle
+            }
+            let dx = t.pos.x - pos.x
+            let dz = t.pos.z - pos.z
+            yaw = std.f32.atan2(0.0 - dx, 0.0 - dz)
+            b.strafe_t -= dt
+            if b.strafe_t <= 0.0 {
+                b.strafe_dir = 0.0 - b.strafe_dir
+                b.strafe_t = g.range_f32(0.7, 1.4)
+            }
+            let l = dist(pos, t.pos).max(0.001)
+            let nx = dx / l
+            let nz = dz / l
+            let push: f32 = if best_d > 12.0 { 0.8 } else if best_d < 5.0 { -0.6 } else { 0.0 }
+            let mx = nx * push - nz * b.strafe_dir
+            let mz = nz * push + nx * b.strafe_dir
+            let ml = (mx * mx + mz * mz).sqrt().max(0.001)
+            let from = pos
+            pos = settle(P2 { x: from.x + mx / ml * 4.2 * dt, z: from.z + mz / ml * 4.2 * dt }, a)
+            b.taunt_t -= dt
+            if b.taunt_t <= 0.0 {
+                b.taunt_t = g.range_f32(20.0, 40.0)
+                return .Taunt { line: g.below(8) }
+            }
+            if b.reaction > 0.0 {
+                b.reaction -= dt
+                return .Idle
+            }
+            b.fire_t -= dt
+            if b.fire_t <= 0.0 && best_d < 16.0 {
+                b.fire_t = g.range_f32(0.7, 1.2) / b.skill
+                let s = (0.055 / b.skill + best_d * 0.002) * best_d
+                let fx = t.pos.x - pos.x + g.range_f32(-1.0, 1.0) * s
+                let fy = 0.1 + g.range_f32(-0.4, 0.6) * s
+                let fz = t.pos.z - pos.z + g.range_f32(-1.0, 1.0) * s
+                let fl = (fx * fx + fy * fy + fz * fz).sqrt().max(0.001)
+                return .Fire { slot: t.slot, dx: fx / fl, dy: fy / fl, dz: fz / fl }
+            }
+        }
+        .Cover => {
+            let c = b.cover ?? find_cover(pos, b.last_known, a)
+            b.cover = .Some(c)
+            let there = walk(mut b, mut pos, mut yaw, c, 5.2, dt, a, mut g)
+            if there && hp > 40.0 && chance(mut g, 0.03) {
+                b.mood = .Attack
+                b.reaction = 0.3
+            }
+            if there && chance(mut g, 0.005) { b.mood = .Hunt }
+        }
+    }
+    .Idle
+}
+
+pub fn on_hurt(mut b: Bot, mut g: std.rand.Rng) {
+    if b.skill < 0.9 || chance(mut g, 0.5) {
+        b.mood = .Cover
+        b.cover = .None
+    }
+}
+
+pub fn find_cover(pos: P2, threat: P2, a: Arena) -> P2 {
+    let best = P2 { x: 0.0, z: 0.0 }
+    let best_d: f32 = std.f32.MAX
+    for c in a.colliders {
+        if c is .Aabb { min_x, max_x, min_z, max_z } {
+            let sx = max_x - min_x
+            let sz = max_z - min_z
+            if sx.max(sz) < 1.2 { continue }
+            let mid = P2 { x: (min_x + max_x) / 2.0, z: (min_z + max_z) / 2.0 }
+            let l = dist(threat, mid).max(0.001)
+            let p = clamp_bounds(P2 { x: mid.x + (mid.x - threat.x) / l * (sx / 2.0 + 0.9), z: mid.z + (mid.z - threat.z) / l * (sz / 2.0 + 0.9) }, 0.5, a.bounds)
+            let d = dist(pos, p)
+            if d < best_d {
+                best_d = d
+                best = p
+            }
+        }
+    }
+    best
+}

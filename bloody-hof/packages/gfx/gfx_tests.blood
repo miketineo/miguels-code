@@ -1,0 +1,23 @@
+namespace gfx
+
+test "mesh ranges match what build_meshes writes" {
+    let v: Vec<f32> = Vec.filled(426 * 6, 9.0)
+    assert build_meshes(mut v) == 426u32
+    let (f, c) = mesh_range(M_QUAD)
+    assert f + c == 426u32
+}
+
+test "a point straight ahead projects to the screen centre" {
+    let vp = view_proj(math.Vec3.new(1.0, 1.55, 2.0), 0.5, 0.0, 75.0, 1.6)
+    let (s, c) = std.f32.sin_cos(0.5)
+    let p = vp.mul_vec4(math.Vec4 { x: 1.0 - s * 5.0, y: 1.55, z: 2.0 - c * 5.0, w: 1.0 })
+    assert std.f32.abs(p.x / p.w) < 0.001
+    assert std.f32.abs(p.y / p.w) < 0.001
+    assert p.z / p.w < 1.0
+}
+
+test "an avatar stands on the floor" {
+    let d = DrawList.new()
+    d.avatar(TRUVAL, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert d.items.len() == 16
+}

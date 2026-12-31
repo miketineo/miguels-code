@@ -1,0 +1,56 @@
+namespace rules
+
+priv fn duel(ai: u64) -> Room {
+    let r = new_room(ai, 1)
+    join(mut r, 10, .Solo, false, 0.0)
+    join(mut r, 11, .Solo, false, 0.0)
+    r.players[0].pos = P2 { x: 0.0, z: 0.0 }
+    r.players[1].pos = P2 { x: 2.0, z: 0.0 }
+    r
+}
+
+test "dart cap is head damage plus five" {
+    let r = duel(0)
+    assert !claim_hit(mut r, 0, 1, 25.0, .Body, false, 1.0)
+    assert claim_hit(mut r, 0, 1, 9999.0, .Body, false, 2.0)
+    assert r.players[1].hp == 55.0 && r.players[0].score == 10
+}
+
+test "melee is one claim per 0.9 s and 110 to the head" {
+    let r = duel(0)
+    assert claim_hit(mut r, 0, 1, 999.0, .Body, true, 2.0)
+    assert r.players[1].hp == 45.0
+    assert !claim_hit(mut r, 0, 1, 999.0, .Head, true, 2.5)
+    assert claim_hit(mut r, 0, 1, 999.0, .Head, true, 2.95)
+    assert !r.players[1].alive && r.players[0].gun == 2 && r.players[0].score == 125
+}
+
+test "thirteenth claim in a window is refused" {
+    let r = duel(0)
+    for _ in 0..12 { assert claim_hit(mut r, 0, 1, 1.0, .Body, false, 2.0) }
+    assert !claim_hit(mut r, 0, 1, 1.0, .Body, false, 2.0)
+}
+
+test "football wins the round and costs its owner 30" {
+    let r = duel(0)
+    r.players[0].gun = 10
+    assert strike(mut r, 0, P2 { x: 1.0, z: 0.0 }, 2.0)
+    assert r.players[0].hp == 70.0 && !r.players[1].alive && !r.live
+    assert r.events.len() == 2
+}
+
+test "walls stop sight and bodies" {
+    let a = arena(0)
+    assert !los(P2 { x: 0.0, z: -5.0 }, P2 { x: 0.0, z: 0.0 }, a.colliders)
+    assert los(P2 { x: -5.0, z: -5.0 }, P2 { x: 5.0, z: -5.0 }, a.colliders)
+    let p = settle(P2 { x: 0.0, z: -1.9 }, a)
+    assert dist(p, P2 { x: 0.0, z: -1.38 }) < 0.001
+}
+
+test "every spawn and waypoint is clear" {
+    for i in 0..6 {
+        let a = arena(i)
+        assert a.spawns.len() == 8
+        for s in a.spawns { assert dist(settle(s, a), s) < 0.001 }
+    }
+}

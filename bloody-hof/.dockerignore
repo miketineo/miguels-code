@@ -1,0 +1,6 @@
+*
+!workspace.blood
+!package.lock
+!packages
+!web
+!scripts

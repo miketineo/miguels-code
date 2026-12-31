@@ -1,0 +1,35 @@
+namespace protocol
+
+test "join takes defaults for absent fields" {
+    let m = std.json.decode<ClientMsg>(r#"{"t":"join","name":"Al","char":"jeb","extra":1}"#)?
+    assert m == ClientMsg.Join { name: "Al", char_id: "jeb" }
+}
+
+test "join reads every field" {
+    let m = std.json.decode<ClientMsg>(r#"{"t":"join","name":"Al","handle":null,"char":"jeb","mode":"teams","bots":0,"size":4,"fill":false,"code":"AB-1","private":true}"#)?
+    assert m == ClientMsg.Join { name: "Al", char_id: "jeb", mode: "teams", bots: 0, size: .Some(4), fill: .Some(false), code: .Some("AB-1"), private: true }
+}
+
+test "state accepts integers as floats, and a tag that is not first" {
+    let m = std.json.decode<ClientMsg>(r#"{"pos":[1,0,-2.5],"yaw":0.5,"pitch":0,"t":"state"}"#)?
+    assert m == ClientMsg.State { pos: Vec3 { x: 1.0, y: 0.0, z: -2.5 }, yaw: 0.5, pitch: 0.0, st: 0 }
+}
+
+test "bad messages are refused, not trapped" {
+    for s in ["", "{", "[]", r#"{"t":"nope"}"#, r#"{"t":"fire","o":[1,2],"d":[1,2,3],"lvl":1}"#, r#"{"t":"fire","o":[1,2,3],"d":[1,2,3],"lvl":999}"#, r#"{"t":"state","pos":[1e999,0,0],"yaw":0,"pitch":0}"#] {
+        let bad = try { let _ = std.json.decode<ClientMsg>(s)?; false } catch { std.json.Bad { .. } => true }
+        assert bad
+    }
+}
+
+test "server messages match the wire format" {
+    assert std.json.encode(ServerMsg.Start) == r#"{"t":"start"}"#
+    assert std.json.encode(ServerMsg.Ko { id: "p1", victim: "p2", gun: 3 }) == r#"{"t":"ko","id":"p1","victim":"p2","gun":3}"#
+    assert std.json.encode(ServerMsg.Ko { id: "p1", victim: "p2", gun: 3, team: .Some("red"), melee: .Some(true) }) == r#"{"t":"ko","id":"p1","victim":"p2","gun":3,"team":"red","melee":true}"#
+    let snap = ServerMsg.Snap { time: -1.0, players: [PlayerSnap { id: "p1", name: "Al", char_id: "jeb", variant: 0, bot: false, pos: Vec3 { x: 1.5, y: 0.0, z: 2.0 }, yaw: 0.1, pitch: 0.0, st: 0, hp: 100.0, alive: true, gun: 1, score: 0, kos: 0 }] }
+    let text = std.json.encode(snap)
+    assert std.json.decode<ServerMsg>(text)? == snap
+    assert !text.contains("handle") && !text.contains("team")
+    let e = std.json.encode(ServerMsg.End { winner: "p1", winner_name: "Al", standings: [] })
+    assert e == r#"{"t":"end","winner":"p1","winnerName":"Al","standings":[]}"#
+}

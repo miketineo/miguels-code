@@ -1,0 +1,258 @@
+/// The game task: one loop that owns every WebSocket and room.
+namespace server
+
+/// One WebSocket. `player` is empty until the join message arrives.
+pub struct Conn {
+    id: u64,
+    fd: i32,
+    rx: std.bytes.Bytes,
+    tx: std.bytes.Bytes,
+    message: std.bytes.Bytes,
+    in_message: bool = false,
+    tokens: f64 = 120.0,
+    refilled: u64,
+    last_seen: u64,
+    last_ping: u64,
+    opened: u64,
+    player: str = "",
+    writable: bool = false,
+    closing: bool = false,
+}
+
+pub struct Game {
+    conns: Vec<Conn>,
+    next_id: u64 = 1,
+    ticks: u64 = 0,
+    dropped: u64 = 0,
+}
+
+/// Position of connection `id`, which moves when another one leaves.
+pub fn Game.at(g: Game, id: u64) -> Option<u64> {
+    for i in 0..g.conns.len() { if g.conns[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn close_raw(fd: i32) needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    std.sys.Net.close_quiet(move f)
+}
+
+/// Token bucket: refills at `RATE_PER_SEC` up to `BURST`.
+pub fn Conn.allow(mut c: Conn, now: u64) -> bool {
+    let dt = (now - std.num.min(now, c.refilled)).to_f64() / 1_000_000_000.0
+    c.tokens = std.num.min(c.tokens + dt * RATE_PER_SEC, BURST)
+    c.refilled = now
+    if c.tokens < 1.0 { return false }
+    c.tokens -= 1.0
+    true
+}
+
+pub fn Conn.text(mut c: Conn, s: str) {
+    if !c.closing { http.ws_encode_frame_into(mut c.tx, true, http.WS_OPCODE_TEXT, s, .None) }
+}
+
+/// Queues a close frame. The socket closes once it is flushed.
+pub fn Conn.hang_up(mut c: Conn, code: u16, reason: str) {
+    if c.closing { return }
+    let body = std.bytes.Bytes.new()
+    body.push_u16_be(code)
+    body.push_str(reason)
+    http.ws_encode_frame_into(mut c.tx, true, http.WS_OPCODE_CLOSE, body, .None)
+    c.closing = true
+}
+
+/// Reads what the socket has. False when the peer is gone.
+pub fn Conn.fill(mut c: Conn) -> bool needs { std.sys.Net } {
+    let f = std.os.from_raw(c.fd)
+    let open = try { std.sys.Net.recv_upto(f, mut c.rx, 65_536)? > 0 } catch { e => would_block(e) }
+    let _ = std.os.into_raw(move f)
+    open
+}
+
+/// Writes what the socket takes. False when the peer is gone.
+pub fn Conn.flush(mut c: Conn) -> bool needs { std.sys.Net } {
+    if c.tx.len() == 0 { return true }
+    let f = std.os.from_raw(c.fd)
+    let open = try {
+        let n = std.sys.Net.send_from(f, c.tx, 0)?
+        c.tx.consume(n)
+        true
+    } catch { e => would_block(e) }
+    let _ = std.os.into_raw(move f)
+    open
+}
+
+pub fn would_block(e: std.sys.IoError) -> bool {
+    match e.kind {
+        .WouldBlock => true,
+        .Other(code) => code == std.os.EINTR,
+        _ => false,
+    }
+}
+
+/// Takes the next whole text message out of `c.rx`, answering pings on the way.
+pub fn Conn.next_text(mut c: Conn, now: u64) -> Option<str> {
+    while !c.closing {
+        match http.ws_decode_frame(c.rx, MAX_MESSAGE) {
+            .Incomplete => return .None,
+            .TooLarge { .. } => c.hang_up(1009, "message too large"),
+            .Malformed => c.hang_up(1002, "bad frame"),
+            .Frame { frame, consumed } => {
+                c.rx.consume(consumed)
+                c.last_seen = now
+                if !frame.masked { c.hang_up(1002, "unmasked frame"); return .None }
+                match frame.opcode {
+                    http.WS_OPCODE_PING => http.ws_encode_frame_into(mut c.tx, true, http.WS_OPCODE_PONG, frame.payload, .None),
+                    http.WS_OPCODE_PONG => {},
+                    http.WS_OPCODE_CLOSE => c.hang_up(1000, ""),
+                    http.WS_OPCODE_BINARY => c.hang_up(1003, "text only"),
+                    _ => {
+                        let first = frame.opcode == http.WS_OPCODE_TEXT
+                        if first == c.in_message { c.hang_up(1002, "bad fragment"); return .None }
+                        if c.message.len() + frame.payload.len() > MAX_MESSAGE { c.hang_up(1009, "message too large"); return .None }
+                        c.message.push_bytes(frame.payload)
+                        c.in_message = !frame.fin
+                        if frame.fin {
+                            let text = try { c.message.to_str()? } catch { std.Malformed { .. } => { c.hang_up(1007, "not UTF-8"); return .None } }
+                            c.message.clear()
+                            return .Some(move text)
+                        }
+                    },
+                }
+            },
+        }
+    }
+    .None
+}
+
+pub fn Game.on_text(mut g: Game, id: u64, text: str) {
+    let .Some(i) = g.at(id) else { return }
+    let msg = try { std.json.decode<protocol.ClientMsg>(text)? } catch { std.json.Bad { .. } => return }
+    let joined = g.conns[i].player.len() > 0
+    match msg {
+        .Join { name, char_id, .. } => {
+            if joined { return }
+            g.conns[i].player = name.clone()
+            g.conns[i].text(std.json.encode(protocol.ServerMsg.Welcome { id: "p$id", room: "ABCD", arena: "oval", live: false, mode: "ffa", size: 8, fill: true }))
+        },
+        .Taunt { msg } => if joined { g.broadcast(protocol.ServerMsg.Taunt { id: "p$id", msg }) },
+        _ => {},
+    }
+}
+
+/// Encodes once, then copies the frame to every joined client that keeps up.
+pub fn Game.broadcast(mut g: Game, msg: protocol.ServerMsg) {
+    let frame = http.ws_encode_frame(true, http.WS_OPCODE_TEXT, std.json.encode(msg), .None)
+    for c in mut g.conns {
+        if c.player.len() > 0 && !c.closing {
+            if c.tx.len() < SLOW_BYTES { c.tx.push_bytes(frame) }
+        }
+    }
+}
+
+pub fn Game.tick(mut g: Game, now: u64) {
+    g.ticks += 1
+    let players: Vec<protocol.PlayerSnap> = []
+    for c in mut g.conns {
+        if c.player.len() == 0 {
+            if now - c.opened > JOIN_NS { c.hang_up(1008, "no join") }
+        } else {
+            players.push(protocol.PlayerSnap { id: "p${c.id}", name: c.player.clone(), char_id: "jeb", variant: 0, bot: false, pos: protocol.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, yaw: 0.0, pitch: 0.0, st: 0, hp: 100.0, alive: true, gun: 1, score: 0, kos: 0 })
+        }
+        if now - c.last_seen > IDLE_NS { c.hang_up(1001, "idle") }
+        if now - std.num.max(c.last_seen, c.last_ping) > PING_NS {
+            c.last_ping = now
+            http.ws_encode_frame_into(mut c.tx, true, http.WS_OPCODE_PING, "", .None)
+        }
+    }
+    if players.len() > 0 { g.broadcast(.Snap { players: move players, time: -1.0 }) }
+}
+
+/// Flushes every client, watches the ones that are behind for writability, and drops the dead.
+pub fn Game.settle(mut g: Game, mut poll: std.sys.Poller, mut gone: Vec<u64>) needs { std.sys.Net, std.sys.Poll } {
+    for c in mut g.conns {
+        let open = c.flush()
+        let behind = c.tx.len() > 0
+        if !open || (c.closing && !behind) {
+            gone.push(c.id)
+        } else if behind != c.writable {
+            let want = std.sys.Interest.of(.Readable)
+            if behind { want = want.with(.Writable) }
+            std.sys.Poll.modify(mut poll, c.fd, std.sys.Token { raw: c.id }, want) ?? ()
+            c.writable = behind
+        }
+    }
+    for id in gone {
+        let .Some(i) = g.at(id) else { continue }
+        let fd = g.conns[i].fd
+        let _ = g.conns.swap_remove(i) ?? continue
+        std.sys.Poll.deregister(mut poll, fd) ?? ()
+        close_raw(fd)
+    }
+    gone.clear()
+}
+
+pub fn run_game(
+    inbox: std.sync.Channel<Incoming>,
+    wakers: std.sync.Channel<std.sys.Waker>,
+    metrics: std.sync.Mutex<str>,
+    stop: std.sync.Atomic<bool>,
+    server: http.ServerHandle,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    // However this task ends, the site must not outlive it.
+    defer server.shutdown()
+    defer std.sync.Channel.close(wakers)
+    let poll = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poll) ?? ()
+    match wakers.try_send(poll.waker(std.sys.Token { raw: WAKE_TOKEN })?) {
+        .Ok(_) => {},
+        .Err(.Full { item }) => item.release(),
+        .Err(.Closed { item }) => item.release(),
+    }
+    let g = Game { conns: [] }
+    let events: Vec<std.sys.PollEvent> = []
+    let gone: Vec<u64> = []
+    let next = std.sys.Clock.now() + TICK_NS
+    while !stop.load(.Acquire) {
+        let before = std.sys.Clock.now()
+        events.clear()
+        let _ = std.sys.Poll.wait(mut poll, mut events, .Some(next - std.num.min(next, before)))?
+        let now = std.sys.Clock.now()
+        while inbox.try_recv() is .Ok(item) {
+            let id = g.next_id
+            g.next_id += 1
+            std.sys.Poll.register(mut poll, item.fd, std.sys.Token { raw: id }, std.sys.Interest.of(.Readable))?
+            let c = Conn { id, fd: item.fd, rx: item.rx.clone(), tx: std.bytes.Bytes.new(), message: std.bytes.Bytes.new(), refilled: now, last_seen: now, last_ping: now, opened: now }
+            g.conns.push(move c)
+            g.pump(id, now)
+        }
+        for e in events {
+            let id = e.token.raw
+            let .Some(i) = g.at(id) else { continue }
+            if e.readable || e.hangup || e.error {
+                if g.conns[i].fill() { g.pump(id, now) } else { gone.push(id) }
+            }
+        }
+        if now >= next {
+            g.tick(now)
+            // Skip missed ticks instead of running them back to back.
+            next = std.num.max(next + TICK_NS, now)
+            let text = "hof_ws_connections ${g.conns.len()}\nhof_ticks_total ${g.ticks}\nhof_dropped_total ${g.dropped}\n"
+            metrics.with { mut m => m = move text }
+        }
+        g.settle(mut poll, mut gone)
+    }
+    for c in mut g.conns {
+        c.hang_up(1001, "server stopping")
+        let _ = c.flush()
+        close_raw(c.fd)
+    }
+}
+
+/// Handles every whole message already received from `id`.
+pub fn Game.pump(mut g: Game, id: u64, now: u64) {
+    let .Some(i) = g.at(id) else { return }
+    while g.conns[i].next_text(now) is .Some(text) {
+        if g.conns[i].allow(now) { g.on_text(id, text) } else { g.dropped += 1 }
+    }
+}

@@ -1,0 +1,152 @@
+/// Every room in the process: who goes where. Pure, like `room.blood`.
+namespace matchmaking
+
+pub const MAX_ROOMS: u64 = 100
+pub const ARENAS: u64 = 6
+const ALPHABET: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+const CODES: u64 = 1_048_576
+
+@derive(Eq)
+pub enum Want { Public, NewPrivate, Code(str) }
+
+@derive(Copy, Eq, Show)
+pub enum Refusal { ServerFull, RoomFull, AlreadySeated }
+
+pub enum Event {
+    Join { player: u64, costume: u8, rules: Rules, want: Want },
+    Leave { player: u64 },
+    /// From combat: a level-10 KO in this room.
+    Won { room: u64 },
+    Tick,
+}
+
+pub enum Effect {
+    Refused { player: u64, why: Refusal },
+    Opened { room: u64, code: str, arena: u64, rules: Rules },
+    Welcome { player: u64, room: u64 },
+    In { room: u64, what: RoomEffect },
+    Closed { room: u64 },
+}
+
+pub struct Slot { pub id: u64, pub code: str, pub hidden: bool, pub arena: u64, pub room: Room }
+
+pub struct Hub {
+    pub slots: Vec<Slot>,
+    pub max_rooms: u64,
+    pub next_room: u64,
+}
+
+pub fn Hub.new(max_rooms: u64) -> Hub { Hub { slots: [], max_rooms: max_rooms, next_room: 0 } }
+
+/// Uppercase, keep A-Z 0-9 and '-', at most 16. `.None` under 2 characters.
+pub fn clean_code(raw: str) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    for i in 0..raw.len() {
+        let c = std.text.ascii_upper(raw.byte(i))
+        let ok = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
+        if ok && out.len() < 16 { out.push_byte(c) }
+    }
+    if out.len() < 2 { return .None }
+    try out.to_str()
+}
+
+pub fn code_of(n: u64) -> str {
+    let out = ""
+    let x = n
+    for _ in 0..4 {
+        let k = x % 32
+        out.push(ALPHABET[k..k + 1])
+        x = x / 32
+    }
+    out
+}
+
+/// Random start, then the next free code: always ends, because rooms < codes.
+priv fn Hub.mint(h: Hub, mut rng: std.rand.Rng) -> str {
+    let n = rng.below(CODES)
+    loop {
+        let code = code_of(n)
+        if !h.slots.any({ s => s.code == code }) { return code }
+        n = (n + 1) % CODES
+    }
+}
+
+priv fn Hub.open(mut h: Hub, move code: str, hidden: bool, asked: Rules, now: u64, mut out: Vec<Effect>) -> u64 {
+    let rules = Rules { size: std.num.clamp(asked.size, 2, 8), ..asked }
+    let id = h.next_room
+    h.next_room += 1
+    let arena = id % ARENAS
+    out.push(.Opened { room: id, code: code.clone(), arena: arena, rules: rules })
+    h.slots.push(Slot { id: id, code: code, hidden: hidden, arena: arena, room: Room.new(rules, now) })
+    h.slots.len() - 1
+}
+
+priv fn Hub.place(mut h: Hub, asked: Rules, want: Want, now: u64, mut rng: std.rand.Rng, mut out: Vec<Effect>) -> u64 fails { Refusal } {
+    let size = std.num.clamp(asked.size, 2, 8)
+    let hidden = true
+    let code = ""
+    match want {
+        .Code(c) => {
+            // The code alone decides; the joiner takes the room's rules.
+            if h.slots.find_index({ s => s.code == c }) is .Some(i) {
+                if h.slots[i].room.has_chair() { return i }
+                fail .RoomFull
+            }
+            code = c.clone()
+        },
+        .NewPrivate => {},
+        .Public => {
+            hidden = false
+            let hit = h.slots.find_index { s =>
+                !s.hidden && s.room.rules.mode == asked.mode && s.room.rules.size == size
+                    && s.room.rules.fill == asked.fill && s.room.has_chair()
+            }
+            if hit is .Some(i) { return i }
+        },
+    }
+    if h.slots.len() >= h.max_rooms { fail .ServerFull }
+    if code.is_empty() { code = h.mint(mut rng) }
+    h.open(move code, hidden, asked, now, mut out)
+}
+
+priv fn wrap(room: u64, fx: Vec<RoomEffect>, mut out: Vec<Effect>) {
+    for e in fx { out.push(.In { room: room, what: e }) }
+}
+
+pub fn Hub.step(mut h: Hub, ev: Event, now: u64, mut rng: std.rand.Rng, mut out: Vec<Effect>) {
+    let fx: Vec<RoomEffect> = []
+    match ev {
+        .Join { player, costume, rules, want } => {
+            if h.slots.any({ s => s.room.seats.any({ q => q.id == player }) }) {
+                out.push(.Refused { player: player, why: .AlreadySeated })
+                return
+            }
+            let i = h.place(rules, want, now, mut rng, mut out) catch {
+                why => {
+                    out.push(.Refused { player: player, why: why })
+                    return
+                }
+            }
+            h.slots[i].room.join(player, costume, now, mut fx)
+            out.push(.Welcome { player: player, room: h.slots[i].id })
+            wrap(h.slots[i].id, fx, mut out)
+        },
+        .Leave(player) => {
+            let .Some(i) = h.slots.find_index({ s => s.room.seats.any({ q => q.id == player }) }) else { return }
+            h.slots[i].room.leave(player, now, mut fx)
+            wrap(h.slots[i].id, fx, mut out)
+        },
+        .Won(room) => {
+            if h.slots.find_index({ s => s.id == room }) is .Some(i) { let _ = h.slots[i].room.won(now) }
+        },
+        .Tick => {
+            for i in 0..h.slots.len() {
+                fx.clear()
+                h.slots[i].room.tick(now, mut fx)
+                wrap(h.slots[i].id, fx, mut out)
+            }
+            for s in h.slots { if s.room.expired(now) { out.push(.Closed(s.id)) } }
+            h.slots.retain { s => !s.room.expired(now) }
+        },
+    }
+}

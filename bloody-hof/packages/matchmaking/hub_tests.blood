@@ -1,0 +1,147 @@
+namespace matchmaking.tests
+
+fn ffa(size: u64, fill: bool) -> matchmaking.Rules { matchmaking.Rules { mode: .Ffa, size: size, fill: fill } }
+
+fn joining(player: u64, rules: matchmaking.Rules, move want: matchmaking.Want) -> matchmaking.Event {
+    .Join { player: player, costume: 0, rules: rules, want: move want }
+}
+
+fn refused(fx: Vec<matchmaking.Effect>, want: matchmaking.Refusal) -> bool {
+    fx.any { e => if e is .Refused { why, .. } { why == want } else { false } }
+}
+
+test "lobby 8 s, live 240 s, ended 15 s, rematch without bots" {
+    let r = matchmaking.Room.new(ffa(4, true), 0)
+    let fx: Vec<matchmaking.RoomEffect> = []
+    r.join(2, 0, 0, mut fx)
+    r.tick(7_999, mut fx)
+    assert !r.is_live()
+    r.tick(8_000, mut fx)
+    assert r.is_live() && r.seats.len() == 4 && r.humans() == 1
+    r.tick(247_999, mut fx)
+    assert r.is_live()
+    r.tick(248_000, mut fx)
+    assert r.phase == .Ended(263_000)
+    assert !r.won(248_001)
+    r.tick(263_000, mut fx)
+    assert r.phase == .Lobby(271_000) && r.seats.len() == 1
+}
+
+test "no fill waits for a second human, then starts at once" {
+    let r = matchmaking.Room.new(ffa(8, false), 0)
+    let fx: Vec<matchmaking.RoomEffect> = []
+    r.join(2, 0, 0, mut fx)
+    r.tick(3_600_000, mut fx)
+    assert !r.is_live()
+    r.join(4, 0, 3_600_000, mut fx)
+    r.tick(3_600_083, mut fx)
+    assert r.is_live() && r.seats.len() == 2
+}
+
+test "a freed variant is reused" {
+    let r = matchmaking.Room.new(ffa(8, false), 0)
+    let fx: Vec<matchmaking.RoomEffect> = []
+    for id in 1..4 { r.join(id * 2, 5, 0, mut fx) }
+    r.leave(4, 0, mut fx)
+    r.join(10, 5, 0, mut fx)
+    assert r.seats[2].variant == 1
+}
+
+test "codes, privacy, a full room and a full server" {
+    let h = matchmaking.Hub.new(2)
+    let rng = std.rand.seeded(1)
+    let fx: Vec<matchmaking.Effect> = []
+    h.step(joining(2, ffa(2, true), .NewPrivate), 0, mut rng, mut fx)
+    h.step(joining(4, ffa(2, true), .Public), 0, mut rng, mut fx)
+    assert h.slots.len() == 2 && h.slots[0].room.humans() == 1
+    let code = h.slots[0].code.clone()
+    h.step(joining(6, ffa(8, false), .Code(code.clone())), 0, mut rng, mut fx)
+    assert h.slots[0].room.humans() == 2 && h.slots[0].room.rules.size == 2
+    fx.clear()
+    h.step(joining(8, ffa(2, true), .Code(move code)), 0, mut rng, mut fx)
+    assert refused(fx, .RoomFull)
+    fx.clear()
+    h.step(joining(8, ffa(2, true), .Code("WXYZ")), 0, mut rng, mut fx)
+    assert refused(fx, .ServerFull)
+    assert matchmaking.clean_code(" ab-2 !") == .Some("AB-2")
+    assert matchmaking.clean_code("é") == .None
+}
+
+test "an empty room is collected 30 s after its last human leaves" {
+    let h = matchmaking.Hub.new(9)
+    let rng = std.rand.seeded(1)
+    let fx: Vec<matchmaking.Effect> = []
+    h.step(joining(2, ffa(8, true), .Public), 0, mut rng, mut fx)
+    h.step(.Leave(2), 100_000, mut rng, mut fx)
+    h.step(.Tick, 129_999, mut rng, mut fx)
+    assert h.slots.len() == 1
+    h.step(.Tick, 130_000, mut rng, mut fx)
+    assert h.slots.is_empty()
+}
+
+/// What must hold after every event.
+fn sound(h: matchmaking.Hub) -> bool {
+    let players: Set<u64> = Set.new()
+    let codes: Set<str> = Set.new()
+    for s in h.slots {
+        let r: view matchmaking.Room = s.room
+        if !codes.insert(s.code.clone()) { return false }
+        if r.seats.len() > r.rules.size { return false }
+        if (r.humans() == 0) != (r.empty_since is .Some(_)) { return false }
+        for q in r.seats {
+            if q.variant > 3 { return false }
+            if q.bot && (r.phase is .Lobby(_) || !r.rules.fill) { return false }
+            if !q.bot && !players.insert(q.id) { return false }
+            if (q.team == .Solo) != (r.rules.mode == .Ffa) { return false }
+        }
+        if r.rules.mode == .Teams && r.is_live() && r.rules.fill {
+            if r.on_team(.Red) < r.team_target() || r.on_team(.Blue) < r.team_target() { return false }
+        }
+    }
+    h.slots.len() <= h.max_rooms
+}
+
+test "any traffic keeps every room sound" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "live")
+    rt.expect(.Sometimes, "refused")
+    rt.expect(.Sometimes, "closed")
+    rt.expect(.Sometimes, "drop-in")
+    verify.property(seed: 7, trials: 400) { mut t =>
+        let h = matchmaking.Hub.new(3)
+        let rng = std.rand.seeded(t.pick(1000))
+        let now: u64 = 0
+        let good = true
+        let fx: Vec<matchmaking.Effect> = []
+        for _ in 0..t.pick(60) {
+            fx.clear()
+            let who = t.pick(24) * 2
+            let live = h.slots.any { s => s.room.is_live() }
+            match t.pick(8) {
+                0 | 1 | 2 | 3 => {
+                    let mode = if t.bool() { matchmaking.Mode.Teams } else { matchmaking.Mode.Ffa }
+                    let rules = matchmaking.Rules { mode: mode, size: t.pick(11), fill: t.bool() }
+                    let want: matchmaking.Want = match t.pick(4) {
+                        0 => .NewPrivate,
+                        1 => .Code("PARTY"),
+                        _ => .Public,
+                    }
+                    h.step(.Join { player: who, costume: t.pick(8).to_u8(), rules: rules, want: move want }, now, mut rng, mut fx)
+                    if live { let _ = rt.sometimes("drop-in", fx.any { e => e is .In { what: .Unseated(_), .. } }) }
+                },
+                4 => { h.step(.Leave(who), now, mut rng, mut fx) },
+                5 => { h.step(.Won(t.pick(4)), now, mut rng, mut fx) },
+                _ => {
+                    now += t.pick(20_000)
+                    h.step(.Tick, now, mut rng, mut fx)
+                },
+            }
+            let _ = rt.sometimes("live", h.slots.any { s => s.room.is_live() })
+            let _ = rt.sometimes("refused", fx.any { e => e is .Refused { .. } })
+            let _ = rt.sometimes("closed", fx.any { e => e is .Closed(_) })
+            if !sound(h) { good = false }
+        }
+        good
+    }
+    rt.assert_all()
+}

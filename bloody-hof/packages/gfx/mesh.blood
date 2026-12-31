@@ -1,0 +1,100 @@
+/// Unit meshes in one static buffer: position xyz + normal xyz, triangle list.
+namespace gfx
+
+pub const VERT_FLOATS: u64 = 6
+/// Mesh ids; the vertex range of each is (first, count).
+pub const M_BOX: u64 = 0
+pub const M_CYL: u64 = 1
+pub const M_DISC: u64 = 2
+pub const M_QUAD: u64 = 3
+pub const MESHES: u64 = 4
+pub const CYL_SEG: u64 = 16
+pub const DISC_SEG: u64 = 64
+
+pub fn mesh_range(m: u64) -> (u32, u32) {
+    match m {
+        0 => (0u32, 36u32),
+        1 => (36u32, 192u32),
+        2 => (228u32, 192u32),
+        _ => (420u32, 6u32),
+    }
+}
+
+priv fn vtx(mut out: [f32], at: u64, p: math.Vec3, n: math.Vec3) {
+    let o = at * VERT_FLOATS
+    out[o] = p.x
+    out[o + 1] = p.y
+    out[o + 2] = p.z
+    out[o + 3] = n.x
+    out[o + 4] = n.y
+    out[o + 5] = n.z
+}
+
+/// Corners a b c d counter-clockwise seen from outside.
+priv fn quad(mut out: [f32], at: u64, a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, n: math.Vec3) -> u64 {
+    vtx(mut out, at, a, n)
+    vtx(mut out, at + 1, b, n)
+    vtx(mut out, at + 2, c, n)
+    vtx(mut out, at + 3, a, n)
+    vtx(mut out, at + 4, c, n)
+    vtx(mut out, at + 5, d, n)
+    at + 6
+}
+
+/// Writes all meshes, returns the vertex count (426).
+pub fn build_meshes(mut out: [f32]) -> u32 {
+    let at: u64 = 0
+    // box: for each axis and sign, build the face from two tangents
+    let axes: [math.Vec3; 3] = [math.Vec3.new(1.0, 0.0, 0.0), math.Vec3.new(0.0, 1.0, 0.0), math.Vec3.new(0.0, 0.0, 1.0)]
+    for i in 0u64..3 {
+        for s in 0u64..2 {
+            let sign: f32 = if s == 0 { 1.0 } else { -1.0 }
+            let n = axes[i].scale(sign)
+            let u = axes[(i + 1) % 3].scale(0.5)
+            let v = n.cross(u)
+            let c = n.scale(0.5)
+            at = quad(mut out, at, c.sub(u).sub(v), c.add(u).sub(v), c.add(u).add(v), c.sub(u).add(v), n)
+        }
+    }
+    // cylinder: radius 1, height 1, centred
+    let step = std.f32.TAU / CYL_SEG.to_f32()
+    let up = math.Vec3.new(0.0, 1.0, 0.0)
+    let down = math.Vec3.new(0.0, -1.0, 0.0)
+    for i in 0u64..CYL_SEG {
+        let (s0, c0) = std.f32.sin_cos(step * i.to_f32())
+        let (s1, c1) = std.f32.sin_cos(step * (i + 1).to_f32())
+        let b0 = math.Vec3.new(c0, -0.5, s0)
+        let b1 = math.Vec3.new(c1, -0.5, s1)
+        let t0 = math.Vec3.new(c0, 0.5, s0)
+        let t1 = math.Vec3.new(c1, 0.5, s1)
+        let n0 = math.Vec3.new(c0, 0.0, s0)
+        let n1 = math.Vec3.new(c1, 0.0, s1)
+        vtx(mut out, at, b0, n0)
+        vtx(mut out, at + 1, t0, n0)
+        vtx(mut out, at + 2, t1, n1)
+        vtx(mut out, at + 3, b0, n0)
+        vtx(mut out, at + 4, t1, n1)
+        vtx(mut out, at + 5, b1, n1)
+        vtx(mut out, at + 6, math.Vec3.new(0.0, 0.5, 0.0), up)
+        vtx(mut out, at + 7, t1, up)
+        vtx(mut out, at + 8, t0, up)
+        vtx(mut out, at + 9, math.Vec3.new(0.0, -0.5, 0.0), down)
+        vtx(mut out, at + 10, b0, down)
+        vtx(mut out, at + 11, b1, down)
+        at += 12
+    }
+    // disc: radius 1, facing +y
+    let dstep = std.f32.TAU / DISC_SEG.to_f32()
+    for i in 0u64..DISC_SEG {
+        let (s0, c0) = std.f32.sin_cos(dstep * i.to_f32())
+        let (s1, c1) = std.f32.sin_cos(dstep * (i + 1).to_f32())
+        vtx(mut out, at, math.Vec3.new(0.0, 0.0, 0.0), up)
+        vtx(mut out, at + 1, math.Vec3.new(c1, 0.0, s1), up)
+        vtx(mut out, at + 2, math.Vec3.new(c0, 0.0, s0), up)
+        at += 3
+    }
+    // quad: 1x1 in xy, facing +z
+    let z = math.Vec3.new(0.0, 0.0, 1.0)
+    at = quad(mut out, at, math.Vec3.new(-0.5, -0.5, 0.0), math.Vec3.new(0.5, -0.5, 0.0), math.Vec3.new(0.5, 0.5, 0.0), math.Vec3.new(-0.5, 0.5, 0.0), z)
+    at.to_u32()
+}

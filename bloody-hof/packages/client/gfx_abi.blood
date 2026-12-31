@@ -1,0 +1,29 @@
+/// The renderer's part of the wasm ABI. `web/gl.js` is its only caller.
+namespace client
+
+@export("hof_gfx_meshes")
+pub fn hof_gfx_meshes(mut out: [f32], mut ranges: [u32]) -> u32 { gfx.meshes(mut out, mut ranges) }
+
+@export("hof_gfx_atlas")
+pub fn hof_gfx_atlas(mut out: [u8]) { gfx.atlas(mut out) }
+
+/// Copies shader source `which` (0 scene vertex, 1 scene fragment, 2 shadow vertex, 3 shadow fragment); returns its byte length.
+@export("hof_gfx_shader")
+pub fn hof_gfx_shader(which: u32, mut out: [u8]) -> u32 {
+    let src = std.bytes.of_str(gfx.shader(which))
+    let n = std.num.min(src.len(), out.len())
+    for i in 0u64..n { out[i] = src[i] }
+    n.to_u32()
+}
+
+/// Draws the scene that the last `hof_frame` built. Returns the instance count.
+@export("hof_gfx_frame")
+pub fn hof_gfx_frame(h: u64, time: f32, aspect: f32, mut inst: [f32], mut ranges: [u32], mut cam: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    w.scene.time = time
+    w.scene.aspect = aspect
+    let n = gfx.frame(mut w.gfx, w.scene, mut inst, mut ranges, mut cam)
+    w.scene.fx.clear()
+    let _ = std.hot.try_box_put<World>(h, move w)
+    n
+}

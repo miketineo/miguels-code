@@ -1,0 +1,15 @@
+/// The browser game. Compiled to wasm32 with no imports.
+Package {
+    name: "client"
+    entry: "client.root"
+    deps: [
+        Dep { name: "gfx", caps: [] }
+        Dep { name: "math", source: .Blood, caps: [] }
+        Dep { name: "protocol", caps: [] }
+        Dep { name: "rules", caps: [] }
+        Dep { name: "sim", caps: [] }
+    ]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["hof_*"] }
+}

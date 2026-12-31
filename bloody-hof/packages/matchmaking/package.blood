@@ -1,0 +1,7 @@
+/// Rooms, seats, codes and the round clock. Pure.
+Package {
+    name: "matchmaking"
+    caps: []
+    test_caps: []
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

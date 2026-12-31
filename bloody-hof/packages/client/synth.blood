@@ -1,0 +1,108 @@
+/// Every sound is a list of voices rendered to mono f32 PCM; JS only plays the buffer.
+namespace client
+
+@derive(Copy, Eq)
+pub enum Wave { Sine, Square, Saw, Triangle, Noise }
+
+@derive(Copy, Eq)
+pub enum Filter { Open, Low(f64), Band { hz: f64, q: f64 } }
+
+/// Times are seconds, `peak` is linear gain. The pitch glides exponentially from `from` to `to` over `glide`.
+@derive(Copy, Eq)
+pub struct Voice {
+    pub wave: Wave
+    pub at: f64 = 0.0
+    pub dur: f64
+    pub attack: f64 = 0.005
+    pub peak: f64
+    pub from: f64 = 440.0
+    pub to: f64 = 440.0
+    pub glide: f64 = 0.1
+    pub lfo_hz: f64 = 0.0
+    pub lfo_depth: f64 = 0.0
+    pub filter: Filter = .Open
+}
+
+/// The shot: a sagging saw with fast wide vibrato, plus a puff of low noise.
+pub fn fart(mut r: std.rand.Rng, vol: f64, dist: f64) -> Vec<Voice> {
+    let v = vol * std.f64.max(0.08, 1.0 - dist / 28.0)
+    let base = 90.0 + r.unit() * 55.0
+    [
+        Voice { wave: .Saw, dur: 0.17, attack: 0.004, peak: 0.5 * v, from: base * 1.7, to: base * 0.4, glide: 0.13, lfo_hz: 24.0 + r.unit() * 16.0, lfo_depth: base * 0.55 },
+        Voice { wave: .Noise, dur: 0.09, attack: 0.003, peak: 0.22 * v, filter: .Low(800.0 + r.unit() * 500.0) },
+    ]
+}
+
+fn envelope(v: Voice, t: f64) -> f64 {
+    if t < v.attack { return 0.0001 + (v.peak - 0.0001) * t / v.attack }
+    if t >= v.dur { return 0.0 }
+    v.peak * std.f64.pow(0.0001 / v.peak, (t - v.attack) / (v.dur - v.attack))
+}
+
+fn shape(w: Wave, ph: f64, mut r: std.rand.Rng) -> f64 {
+    match w {
+        .Sine => std.f64.sin(ph * 6.283185307179586)
+        .Square => if ph < 0.5 { 1.0 } else { -1.0 }
+        .Saw => 2.0 * ph - 1.0
+        .Triangle => 1.0 - 4.0 * std.f64.abs(ph - 0.5)
+        .Noise => r.unit() * 2.0 - 1.0
+    }
+}
+
+/// Mixes `voices` into `out` at `rate` Hz; returns the samples used.
+pub fn render(voices: [Voice], rate: f64, mut r: std.rand.Rng, mut out: [f32]) -> u64 {
+    let used: u64 = 0
+    for i in 0..out.len() { out[i] = 0.0 }
+    for v in voices {
+        let first = (v.at * rate).to_u64()
+        let n = (v.dur * rate).to_u64()
+        let ph = 0.0
+        // RBJ biquad, 0 dB gain; `Open` is the identity.
+        let co: (f64, f64, f64, f64, f64) = match v.filter {
+            .Open => (1.0, 0.0, 0.0, 0.0, 0.0)
+            .Low(hz) => {
+                let w0 = 6.283185307179586 * hz / rate
+                let c = std.f64.cos(w0)
+                let al = std.f64.sin(w0) / 2.2440
+                let a0 = 1.0 + al
+                ((1.0 - c) / 2.0 / a0, (1.0 - c) / a0, (1.0 - c) / 2.0 / a0, -2.0 * c / a0, (1.0 - al) / a0)
+            }
+            .Band { hz, q } => {
+                let w0 = 6.283185307179586 * hz / rate
+                let c = std.f64.cos(w0)
+                let al = std.f64.sin(w0) / (2.0 * q)
+                let a0 = 1.0 + al
+                (al / a0, 0.0, 0.0 - al / a0, -2.0 * c / a0, (1.0 - al) / a0)
+            }
+        }
+        let (b0, b1, b2, a1, a2) = co
+        let x1 = 0.0
+        let x2 = 0.0
+        let y1 = 0.0
+        let y2 = 0.0
+        for i in 0..n {
+            if first + i >= out.len() { break }
+            let t = i.to_f64() / rate
+            let g = std.f64.min(1.0, t / v.glide)
+            let hz = v.from * std.f64.pow(v.to / v.from, g) + v.lfo_depth * std.f64.sin(6.283185307179586 * v.lfo_hz * t)
+            ph = std.f64.rem_euclid(ph + hz / rate, 1.0)
+            let x = shape(v.wave, ph, mut r)
+            let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2 = x1
+            x1 = x
+            y2 = y1
+            y1 = y
+            out[first + i] += (y * envelope(v, t)).to_f32()
+        }
+        used = std.num.max(used, std.num.min(out.len(), first + n))
+    }
+    used
+}
+
+/// Renders one shot. JS: copy `out[0..n]` into an AudioBuffer and start it.
+@export("hof_fart")
+pub fn hof_fart(seed: u32, vol: f64, dist: f64, rate: f64, mut out: [f32]) -> u32 {
+    let r = std.rand.seeded(seed.to_u64())
+    let vs = fart(mut r, vol, dist)
+    render(vs, rate, mut r, mut out).to_u32()
+}

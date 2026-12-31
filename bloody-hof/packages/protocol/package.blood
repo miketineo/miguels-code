@@ -1,0 +1,6 @@
+/// The JSON messages between client and server.
+Package {
+    name: "protocol"
+    caps: []
+    test_caps: []
+}

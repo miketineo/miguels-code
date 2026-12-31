@@ -1,0 +1,51 @@
+/// The game server without sockets. Time is a monotonic millisecond count passed in by the caller.
+namespace sim
+
+pub const TICK_MS: u64 = 83
+
+pub struct Options {
+    pub max_rooms: u64 = 100,
+    pub seed: u64 = 1,
+    /// Lobby length. Couch Foam uses a short one.
+    pub lobby_ms: u64 = 8_000,
+}
+
+/// Who receives a message. Only human players receive anything.
+@derive(Copy, Eq, Show)
+pub enum To {
+    Player(u64),
+    Room(u64),
+    /// Everyone in the room but `player`, which already drew its own action.
+    Others { room: u64, player: u64 },
+}
+
+@derive(Copy, Eq, Show)
+pub enum Refusal { ServerFull, RoomFull, AlreadySeated }
+
+pub enum Out {
+    Send { to: To, msg: protocol.ServerMsg },
+    /// The caller closes this player's connection.
+    Refuse { player: u64, why: Refusal },
+}
+
+pub struct Sim { pub options: Options }
+
+pub fn new_sim(move options: Options) -> Sim { Sim { options: options } }
+
+/// Applies one client message. `player` is any even number, unique for the life of the process.
+pub fn handle(mut s: Sim, player: u64, msg: protocol.ClientMsg, now: u64, mut out: Vec<Out>) {
+}
+
+/// The player's connection is gone. Safe to call for a player who never joined.
+pub fn leave(mut s: Sim, player: u64, now: u64, mut out: Vec<Out>) {
+}
+
+/// Advances every room. Call about every `TICK_MS`; pushes one snapshot per room that has humans.
+pub fn tick(mut s: Sim, now: u64, mut out: Vec<Out>) {
+}
+
+/// Human players seated in `room`, for expanding `To`.
+pub fn members(s: Sim, room: u64) -> Vec<u64> { [] }
+
+/// Has this player joined a room?
+pub fn is_seated(s: Sim, player: u64) -> bool { false }

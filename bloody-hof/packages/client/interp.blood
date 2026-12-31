@@ -1,0 +1,39 @@
+/// Remote players: 12 Hz samples drawn 120 ms in the past.
+namespace client
+
+pub const INTERP_DELAY: f64 = 0.12
+pub const MAX_SAMPLES: u64 = 12
+
+@derive(Copy, Eq)
+pub struct Sample {
+    pub t: f64
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw: f64
+    pub pitch: f64
+}
+
+pub fn push_sample(mut buf: Vec<Sample>, s: Sample) {
+    if buf.len() >= MAX_SAMPLES { let _ = try buf.remove(0) }
+    buf.push(s)
+}
+
+/// Pose at `now - INTERP_DELAY`; holds the ends and turns the short way round.
+pub fn sample_at(buf: [Sample], now: f64) -> Option<Sample> {
+    let n = buf.len()
+    if n == 0 { return .None }
+    if n == 1 { return .Some(buf[0]) }
+    let rt = now - INTERP_DELAY
+    let i: u64 = n - 1
+    while i > 0 && buf[i - 1].t > rt { i -= 1 }
+    let a = buf[if i == 0 { 0 } else { i - 1 }]
+    let b = buf[i]
+    let span = maxf(0.001, b.t - a.t)
+    let f = clampf((rt - a.t) / span, 0.0, 1.0)
+    let pi = 3.141592653589793
+    let dy = b.yaw - a.yaw
+    if dy > pi { dy -= 2.0 * pi }
+    if dy < 0.0 - pi { dy += 2.0 * pi }
+    .Some(Sample { t: rt, x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, yaw: a.yaw + dy * f, pitch: b.pitch })
+}
