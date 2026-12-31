@@ -22,8 +22,15 @@ update_binary() {
   before=$(claude --version)
   cask=claude-code
   brew list --cask claude-code@latest >/dev/null 2>&1 && cask=claude-code@latest
-  brew update --quiet && brew upgrade --cask "$cask" ||
-    { say "Claude Code upgrade FAILED"; return 1; }
+  if ! out=$(brew update --quiet 2>&1); then
+    case "$out" in *"already running"*)
+      echo "Homebrew is already updating elsewhere; skipped"; return 0 ;;
+    esac
+    echo "$out"
+    say "Could not check for a Claude Code upgrade"
+    return 1
+  fi
+  brew upgrade --cask "$cask" || { say "Claude Code upgrade FAILED"; return 1; }
   after=$(claude --version)
   [ "$before" = "$after" ] || say "Claude Code: $before -> $after"
   # A new version can change the plugin API under the mod.
