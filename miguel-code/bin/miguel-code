@@ -1,0 +1,24 @@
+#!/bin/sh
+# Claude Code with the Miguel's mod loaded. Plain `claude` is unaffected.
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+
+# Update first, so the session opens on the newest version. Only for a session a
+# person opens: not in scripts, `-p`, `--version` or subcommands like `mcp`.
+wants_update() {
+  [ -z "$MIGUEL_NO_UPDATE" ] && [ -t 0 ] && [ -t 1 ] || return 1
+  for arg in "$@"; do
+    case "$arg" in -p | --print | -v | --version | -h | --help) return 1 ;; esac
+  done
+  # A subcommand is one bare lowercase word; a prompt normally has spaces.
+  case "${1:-}" in '' | -* | *[!a-z-]*) return 0 ;; *) return 1 ;; esac
+}
+
+if wants_update "$@"; then
+  echo "Miguel's: checking for updates (Ctrl+C to skip)"
+  trap : INT # Ctrl+C stops the update, not the launch
+  "$root/bin/miguel-update"
+  trap - INT
+fi
+
+export CLAUDE_CODE_PLUGIN_DIRS="$root/mod${CLAUDE_CODE_PLUGIN_DIRS:+:$CLAUDE_CODE_PLUGIN_DIRS}"
+exec claude "$@"

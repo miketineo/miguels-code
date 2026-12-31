@@ -1,0 +1,64 @@
+#!/bin/sh
+# Keeps Miguel's current. Each part runs even if the other fails.
+#   miguel-update              both parts below
+#   miguel-update binary       upgrade Claude Code itself (the security fixes)
+#   miguel-update fork         merge anthropics/claude-code into main, and push
+# `miguel-code` runs this each time it opens an interactive session.
+PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+self=$(readlink -f "$0")
+repo=${MIGUEL_REPO:-$(dirname "$(dirname "$(dirname "$self")")")}
+upstream=${MIGUEL_UPSTREAM:-https://github.com/anthropics/claude-code.git}
+export GIT_TERMINAL_PROMPT=0
+
+say() {
+  echo "$(date '+%F %T') $1"
+  # The session draws over the terminal right after, so notify as well.
+  [ -n "$MIGUEL_QUIET" ] || osascript -e 'on run a' \
+    -e 'display notification (item 1 of a) with title "Miguel'"'"'s"' \
+    -e 'end run' "$1" >/dev/null 2>&1
+}
+
+update_binary() {
+  before=$(claude --version)
+  cask=claude-code
+  brew list --cask claude-code@latest >/dev/null 2>&1 && cask=claude-code@latest
+  brew update --quiet && brew upgrade --cask "$cask" ||
+    { say "Claude Code upgrade FAILED"; return 1; }
+  after=$(claude --version)
+  [ "$before" = "$after" ] || say "Claude Code: $before -> $after"
+  # A new version can change the plugin API under the mod.
+  claude plugin validate "$repo/miguel-code/mod" >/dev/null 2>&1 &&
+    claude plugin test "$repo/miguel-code/mod" >/dev/null 2>&1 ||
+    { say "The bear mod fails its checks on $after"; return 1; }
+}
+
+update_fork() {
+  cd "$repo" || return 1
+  [ "$(git branch --show-current)" = main ] ||
+    { echo "Fork not synced: main is not checked out"; return 0; }
+  git diff --quiet HEAD ||
+    { echo "Fork not synced: uncommitted changes"; return 0; }
+  git fetch --quiet origin main && git fetch --quiet --no-prune "$upstream" main:refs/remotes/upstream/main ||
+    { say "Fork not synced: fetch failed"; return 1; }
+  # Commits you have not pushed yourself are never pushed for you.
+  unpushed=$(git rev-list --count origin/main..HEAD)
+  git merge --quiet --ff-only origin/main 2>/dev/null || [ "$unpushed" -gt 0 ] || return 1
+  if ! git merge-base --is-ancestor upstream/main HEAD; then
+    # Unsigned: a signing key that asks for approval would hang the daily run.
+    git -c commit.gpgsign=false merge --quiet --no-edit upstream/main ||
+      { git merge --abort 2>/dev/null; say "Fork not synced: merge needs you"; return 1; }
+    echo "Merged upstream $(git rev-parse --short upstream/main)"
+  fi
+  [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] && return 0
+  [ "$unpushed" -eq 0 ] ||
+    { say "Fork merged, not pushed: main has your own unpushed commits"; return 0; }
+  git push --quiet origin HEAD:main ||
+    { say "Fork merged, but the push FAILED"; return 1; }
+}
+
+case "${1:-all}" in
+  all) update_binary; b=$?; update_fork; f=$?; exit $((b | f)) ;;
+  binary) update_binary ;;
+  fork) update_fork ;;
+  *) sed -n '2,6p' "$self"; exit 2 ;;
+esac
