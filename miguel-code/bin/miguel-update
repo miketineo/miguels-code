@@ -40,11 +40,14 @@ update_fork() {
     { echo "Fork not synced: uncommitted changes"; return 0; }
   git fetch --quiet origin main && git fetch --quiet --no-prune "$upstream" main:refs/remotes/upstream/main ||
     { say "Fork not synced: fetch failed"; return 1; }
-  # Commits you have not pushed yourself are never pushed for you.
-  unpushed=$(git rev-list --count origin/main..HEAD)
-  git merge --quiet --ff-only origin/main 2>/dev/null || [ "$unpushed" -gt 0 ] || return 1
+  # Commits you have not pushed yourself are never pushed for you. Upstream's and
+  # the merges made here do not count, so a push that failed is tried again.
+  unpushed=$(git rev-list --count --no-merges HEAD --not origin/main upstream/main)
+  git merge --quiet --ff-only origin/main 2>/dev/null ||
+    git -c commit.gpgsign=false merge --quiet --no-edit origin/main ||
+    { git merge --abort 2>/dev/null; say "Fork not synced: merge needs you"; return 1; }
   if ! git merge-base --is-ancestor upstream/main HEAD; then
-    # Unsigned: a signing key that asks for approval would hang the daily run.
+    # Unsigned: a signing key that asks for approval would hang the launch.
     git -c commit.gpgsign=false merge --quiet --no-edit upstream/main ||
       { git merge --abort 2>/dev/null; say "Fork not synced: merge needs you"; return 1; }
     echo "Merged upstream $(git rev-parse --short upstream/main)"
